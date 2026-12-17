@@ -105,8 +105,9 @@
       <button id="micBtn">마이크로 녹음</button>
       <label class="filebtn">오디오 파일 열기<input type="file" id="fileInput" accept="audio/*"></label>
       <button id="previewBtn" disabled>선택 구간 미리듣기</button>
+      <button id="endShareBtn" hidden>화면 공유 끝내기</button>
     </div>
-    <p class="sub">컴퓨터 소리 녹음: 공유 창에서 "탭 오디오 공유"를 체크하세요 (Chrome·Edge, PC만 가능). 최대 20초까지 녹음됩니다.</p>
+    <p class="sub">컴퓨터 소리 녹음: 공유 창에서 소리가 나는 탭을 고르고 "탭 오디오와 공유"를 켜세요 (Chrome·Edge, PC만 가능). 한 번 허용하면 "화면 공유 끝내기"를 누르거나 새로고침하기 전까지 다시 묻지 않습니다. 최대 20초까지 녹음됩니다.</p>
 
     <canvas id="wave" width="1600" height="240"></canvas>
     <div class="trim">
@@ -139,7 +140,7 @@ let playBuffer = null;       // 지금 연주에 쓰는 버퍼
 let customRoot = 60;         // 내 소리의 원음 건반
 let rootMidi = 60;           // 지금 소리의 원음 건반
 let trimStart = 0, trimEnd = 1;
-let recorder = null, recStream = null, recTimer = null, recStartTime = 0, recSource = null;
+let recorder = null, recStream = null, recTimer = null, recStartTime = 0, recSource = null, keepStream = null;
 let hasSaved = false;
 let pedalDown = false;
 const activeVoices = {};     // midi -> { src, gain }
@@ -214,8 +215,13 @@ async function startRecord(source) {
   const ctx = getCtx();
   try {
     if (source === 'display') {
-      // 크롬은 video:true 가 있어야 공유 창이 뜸. 영상은 녹음에 쓰지 않음
-      recStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      if (keepStream && keepStream.getAudioTracks().some(t => t.readyState === 'live')) {
+        recStream = keepStream;   // 공유가 살아 있으면 재사용 (창이 다시 뜨지 않음)
+      } else {
+        // 크롬/엣지는 video:true 가 있어야 공유 창이 뜸. 영상은 녹음에 쓰지 않음
+        recStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        keepStream = recStream;
+      }
     } else {
       recStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
@@ -228,16 +234,21 @@ async function startRecord(source) {
   const tracks = recStream.getAudioTracks();
   if (tracks.length === 0) {
     recStream.getTracks().forEach(t => t.stop());
+    if (recStream === keepStream) keepStream = null;
     setStatus('소리가 공유되지 않았습니다. 공유 창에서 "탭 오디오 공유"(또는 "시스템 오디오 공유")를 체크하세요.', true);
     return;
   }
-  tracks[0].onended = () => { if (recorder && recorder.state === 'recording') stopRecord(); };
+  const thisStream = recStream;
+  tracks[0].onended = () => {
+    if (keepStream === thisStream) keepStream = null;
+    if (recorder && recorder.state === 'recording') stopRecord(); else updateRecUI();
+  };
 
   const chunks = [];
   recorder = new MediaRecorder(new MediaStream(tracks)); // 오디오만 녹음
   recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   recorder.onstop = async () => {
-    recStream.getTracks().forEach(t => t.stop());
+    if (recStream !== keepStream) recStream.getTracks().forEach(t => t.stop());
     try {
       const arr = await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer();
       setSample(await ctx.decodeAudioData(arr), '녹음 완료');
@@ -266,10 +277,17 @@ function updateRecUI() {
   micBtn.textContent = rec && recSource === 'mic' ? '녹음 중지' : '마이크로 녹음';
   recBtn.classList.toggle('recording', rec && recSource === 'display');
   micBtn.classList.toggle('recording', rec && recSource === 'mic');
+  $('endShareBtn').hidden = !(keepStream && keepStream.getAudioTracks().some(t => t.readyState === 'live'));
   recBtn.disabled = rec && recSource === 'mic';   // 녹음 중에는 다른 버튼을 막음
   micBtn.disabled = rec && recSource === 'display';
 }
 recBtn.onclick = () => (recorder && recorder.state === 'recording') ? stopRecord() : startRecord('display');
+$('endShareBtn').onclick = () => {
+  if (recorder && recorder.state === 'recording') stopRecord();
+  if (keepStream) keepStream.getTracks().forEach(t => t.stop());
+  keepStream = null;
+  updateRecUI();
+};
 micBtn.onclick = () => (recorder && recorder.state === 'recording') ? stopRecord() : startRecord('mic');
 
 $('fileInput').onchange = async e => {
