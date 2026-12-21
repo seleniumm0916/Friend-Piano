@@ -62,6 +62,20 @@
   .black.on { background: #1f7f77; }
   .hint { color: var(--sub); font-size: .85rem; margin: 10px 0 0; }
   .sub { color: var(--sub); font-size: .85rem; margin: 8px 0 0; }
+  #takeRecBtn { background: var(--rec); border-color: var(--rec); color: #fff; font-weight: 600; }
+  #takeList { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
+  #takeList li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  #takeList button { padding: 4px 10px; }
+  .tkname { flex: 1 1 200px; font-weight: 600; }
+  #metroBtn.on { background: var(--wave); border-color: var(--wave); color: #fff; }
+  #gameCv { height: auto; aspect-ratio: 1160 / 420; background: #16212e; border: none; margin: 10px 0 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; min-height: 2.2em; align-items: center; color: var(--sub); }
+  .chip { padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-weight: 600; color: var(--ink); }
+  .chip.next { background: var(--wave); border-color: var(--wave); color: #fff; }
+  #clipList { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
+  #clipList li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  #clipList button { padding: 4px 10px; }
+  #clipList input[type=text] { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 </style>
 </head>
 <body>
@@ -71,6 +85,12 @@
 
   <section>
     <div class="opts">
+      <label>모드
+        <select id="modeSel">
+          <option value="inst">악기 모드 (건반 = 음높이)</option>
+          <option value="seq">순서 모드 (건반 = 다음 소리)</option>
+        </select>
+      </label>
       <label>소리
         <select id="soundSel">
           <option value="piano">기본 피아노</option>
@@ -87,15 +107,62 @@
       <label><span>손 뗀 뒤 여운 <b id="relVal">0.3초</b></span>
         <input type="range" id="release" min="0.05" max="2" step="0.05" value="0.3">
       </label>
+      <label><span>리버브 <b id="rvVal">20%</b></span>
+        <input type="range" id="reverb" min="0" max="1" step="0.01" value="0.2">
+      </label>
       <label class="check"><input type="checkbox" id="loop"> 누르는 동안 반복</label>
       <button id="pedalBtn">서스테인 페달 (Shift)</button>
     </div>
     <div id="status">건반을 눌러 보세요.</div>
   </section>
 
+  <section id="seqSec" hidden>
+    <div id="seqChips" class="chips"></div>
+    <div class="opts" style="margin-top:12px">
+      <label><span>리셋 시간 <b id="seqResetVal">1.5초</b></span>
+        <input type="range" id="seqReset" min="0.3" max="10" step="0.1" value="1.5">
+      </label>
+      <label>끝까지 갔을 때
+        <select id="seqEnd">
+          <option value="loop">처음으로 돌아가기</option>
+          <option value="last">마지막 소리 반복</option>
+          <option value="stop">멈추기</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="seqCut" checked> 새 소리가 나면 이전 소리 끊기</label>
+      <label class="check"><input type="checkbox" id="seqPitch"> 건반 음높이 따라가기</label>
+    </div>
+    <p class="sub">아무 건반이나 연달아 치면 조각이 순서대로 나옵니다. 마지막으로 친 뒤 리셋 시간이 지나면 첫 조각으로 돌아갑니다(슬라이더 끝까지 올리면 리셋 안 함).</p>
+  </section>
+
   <section>
     <div id="pianoWrap"><div id="piano"></div></div>
     <p class="hint">마우스·터치·키보드로 연주합니다. 아래 줄 Z~/ 는 C3부터, 윗줄 Q~P 는 C4부터입니다. Shift를 누르고 있으면 건반에서 손을 떼도 소리가 이어집니다.</p>
+  </section>
+
+  <section>
+    <div class="row">
+      <button id="takeRecBtn">● 연주 녹음</button>
+      <button id="playAllBtn" disabled>▶ 큐 전체 재생</button>
+      <button id="stopPlayBtn" hidden>■ 재생 정지</button>
+      <button id="clearBtn" disabled>큐 비우기</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label class="check"><b>BPM</b> <input type="number" id="bpm" min="40" max="220" value="100" style="width:72px"></label>
+      <button id="metroBtn">메트로놈 켜기</button>
+      <label class="check"><input type="checkbox" id="quant"> 녹음 후 박자에 맞추기</label>
+      <select id="quantDiv" aria-label="박자 칸 크기">
+        <option value="1">4분음표 칸</option><option value="2" selected>8분음표 칸</option><option value="4">16분음표 칸</option>
+      </select>
+    </div>
+    <ol id="takeList"></ol>
+    <p class="sub">연주를 녹음하면 큐에 쌓입니다. ▲▼로 순서를 바꾸고, WAV(소리 파일) 또는 MIDI(음표 데이터)로 내보낼 수 있습니다. 메트로놈을 켜고 녹음하면 4박 카운트인 뒤에 시작하고, 박자 맞추기를 켜면 음이 박자 칸에 정렬됩니다. 큐는 이 브라우저에 자동 저장되어 새로고침해도 남습니다. “게임”을 누르면 그 연주가 리듬 게임이 됩니다.</p>
+  </section>
+
+  <section id="gameSec" hidden>
+    <div class="row"><b>리듬 게임</b><span id="gameInfo" class="sub" style="margin:0"></span><button id="gameStopBtn">그만하기</button></div>
+    <canvas id="gameCv" width="1160" height="420"></canvas>
+    <p id="gameResult" class="sub"></p>
   </section>
 
   <details id="maker">
@@ -121,8 +188,26 @@
       </label>
       <button id="saveBtn" disabled>이 소리 저장</button>
       <button id="delBtn" disabled>저장된 소리 삭제</button>
+      <button id="exportSampleBtn" disabled>소리 WAV로 내보내기</button>
     </div>
     <p class="sub">저장하면 이 브라우저에 남아서 다음에 열 때 다시 녹음하지 않아도 됩니다.</p>
+
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <b>순서 모드용 소리 조각</b>
+    <p class="sub">"안, 녕, 하, 세, 요"처럼 글자 사이를 살짝 끊어서 한 번에 녹음한 뒤, 조용한 구간으로 자동으로 나눕니다. 위의 시작·끝 지점으로 나눌 범위를 먼저 정하세요.</p>
+    <div class="opts" style="margin-top:8px">
+      <label><span>무음 기준 (클수록 더 많이 무음)</span><input type="range" id="silTh" min="1" max="40" value="8"></label>
+      <label><span>이 길이 이상 조용하면 나눔</span><input type="range" id="silLen" min="0.05" max="0.6" step="0.01" value="0.15"></label>
+      <button id="autoSplitBtn">조용한 구간으로 자동 나누기</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input type="number" id="splitN" min="2" max="32" value="5" style="width:64px" aria-label="등분 개수"><button id="evenSplitBtn">N등분</button>
+      <button id="addTrimBtn">선택 구간을 조각 1개로 추가</button>
+      <button id="segApplyBtn" disabled>나눈 구간으로 조각 만들기</button>
+      <button id="clearClipsBtn" disabled>조각 모두 지우기</button>
+    </div>
+    <p class="sub" id="segInfo"></p>
+    <ol id="clipList"></ol>
   </details>
 </main>
 
@@ -141,7 +226,7 @@ let customRoot = 60;         // 내 소리의 원음 건반
 let rootMidi = 60;           // 지금 소리의 원음 건반
 let trimStart = 0, trimEnd = 1;
 let recorder = null, recStream = null, recTimer = null, recStartTime = 0, recSource = null, keepStream = null;
-let hasSaved = false;
+let hasSaved = false, reverbWet = null;
 let pedalDown = false;
 const activeVoices = {};     // midi -> { src, gain }
 const sustained = new Set(); // 페달 때문에 계속 울리는 건반
@@ -158,7 +243,9 @@ function getCtx() {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     masterGain = audioCtx.createGain();
     masterGain.gain.value = parseFloat($('volume').value);
-    masterGain.connect(audioCtx.destination);
+    const rv = makeReverb(audioCtx, audioCtx.destination, parseFloat($('reverb').value));
+    reverbWet = rv.wet;
+    masterGain.connect(rv.input);
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
   return audioCtx;
@@ -340,6 +427,7 @@ function buildCustomBuffer() {
   }
   customBuffer = buf;
   $('saveBtn').disabled = false;
+  $('exportSampleBtn').disabled = false;
   applySound();
   drawWave();
 }
@@ -365,6 +453,7 @@ function drawWave() {
   g2d.fillStyle = 'rgba(233,238,242,0.8)';   // 선택 구간 밖은 흐리게
   g2d.fillRect(0, 0, trimStart * w, h);
   g2d.fillRect(trimEnd * w, 0, w - trimEnd * w, h);
+  drawSegs();
 }
 
 function onTrim() {
@@ -444,6 +533,7 @@ function setKeyUI(midi, on) {
 }
 
 function noteOn(midi) {
+  if (seqMode) return seqNoteOn(midi);
   if (!playBuffer) return;
   if (activeVoices[midi]) {
     if (sustained.has(midi)) { sustained.delete(midi); releaseVoice(midi, 0.03); } // 페달로 울리던 같은 음을 다시 침
@@ -475,6 +565,7 @@ function noteOn(midi) {
     }
   };
   setKeyUI(midi, true);
+  held.add(midi); recNote('on', midi); gameHit(midi);
 }
 
 function releaseVoice(midi, relOverride) {
@@ -492,7 +583,9 @@ function releaseVoice(midi, relOverride) {
 
 // 건반에서 손을 뗐을 때: 페달이 눌려 있으면 소리를 유지
 function noteOff(midi) {
+  if (held.delete(midi)) recNote('off', midi);   // 소리가 이미 끝났어도 손 뗀 시점은 기록
   if (!activeVoices[midi]) return;
+  if (activeVoices[midi].oneShot) return;   // 순서 모드 소리는 손을 떼도 끝까지 재생
   if (pedalDown) { sustained.add(midi); return; }
   releaseVoice(midi);
 }
@@ -500,9 +593,666 @@ function noteOff(midi) {
 function setPedal(on) {
   if (pedalDown === on) return;
   pedalDown = on;
+  recPedal(on);
   $('pedalBtn').classList.toggle('on', on);
   if (!on) for (const m of [...sustained]) { sustained.delete(m); releaseVoice(m); }
 }
+
+// ===== 연주 녹음 큐 =====
+const MAX_TAKE_SEC = 180;           // 한 번에 녹음할 수 있는 최대 길이(초)
+const held = new Set();             // 지금 눌려 있는 건반
+const takes = [];                   // 녹음 큐: { id, name, events, duration, snap, volume }
+let takeRecording = false, takeStartMs = 0, takeEvents = [], takeSnap = null, takeVol = 0.7, takeTimer = null;
+let takeSeq = 0, playing = null;    // playing = { bus, timer }
+
+// <pure>
+// 같은 코드로 "실시간 재생"과 "WAV 렌더링(OfflineAudioContext)"을 모두 처리한다
+function makeVoice(ctx, dest, snap, midi, when, clip) {
+  const src = ctx.createBufferSource();
+  src.buffer = clip || snap.buffer;
+  src.playbackRate.value = clip && !snap.pitch ? 1 : Math.pow(2, (midi - snap.root) / 12);
+  src.loop = clip ? false : snap.loop;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, when);
+  g.gain.linearRampToValueAtTime(1, when + 0.005);
+  let lenEnd = Infinity;
+  if (!clip && snap.len < MAX_LEN) {   // 순서 모드 조각은 길이 제한 없이 끝까지          // 음 길이 제한
+    lenEnd = when + snap.len;
+    g.gain.setValueAtTime(1, lenEnd);
+    g.gain.linearRampToValueAtTime(0, lenEnd + snap.rel);
+    src.stop(lenEnd + snap.rel + 0.02);
+  }
+  src.connect(g).connect(dest);
+  src.start(when);
+  return { src, g, when, lenEnd, oneShot: !!clip };
+}
+function endVoice(v, at, rel) {
+  if (!v || at >= v.lenEnd) return;        // 길이 제한으로 이미 사라지는 중
+  const cur = Math.min(1, Math.max(0, (at - v.when) / 0.005)); // 이 시각의 볼륨(어택 구간만 1 미만)
+  v.g.gain.cancelScheduledValues(at);
+  v.g.gain.setValueAtTime(cur, at);
+  v.g.gain.linearRampToValueAtTime(0, at + rel);
+  v.src.stop(at + rel + 0.02);
+}
+// 녹음된 이벤트(on/off/pedal)를 시간순으로 훑으며 소리를 미리 예약한다
+function scheduleTake(ctx, dest, tk, t0) {
+  const snap = tk.snap, rel = snap.rel;
+  const voices = {}, sus = new Set();
+  let pedal = false;
+  for (const ev of tk.events) {
+    const at = t0 + ev.t;
+    if (ev.type === 'on') {
+      if (voices[ev.midi]) { sus.delete(ev.midi); endVoice(voices[ev.midi], at, 0.03); }
+      const clip = ev.clip !== undefined ? snap.clips[ev.clip] : null;
+      if (clip && snap.cutPrev) {      // 이전 조각 끊기
+        for (const m in voices) endVoice(voices[m], at, 0.03);
+        for (const m in voices) delete voices[m];
+        sus.clear();
+      }
+      voices[ev.midi] = makeVoice(ctx, dest, snap, ev.midi, at, clip);
+    } else if (ev.type === 'off') {
+      if (!voices[ev.midi] || voices[ev.midi].oneShot) continue;   // 조각은 손을 떼도 끝까지
+      if (pedal) sus.add(ev.midi);
+      else { endVoice(voices[ev.midi], at, rel); delete voices[ev.midi]; }
+    } else {
+      pedal = ev.on;
+      if (!pedal) for (const m of [...sus]) { sus.delete(m); endVoice(voices[m], at, rel); delete voices[m]; }
+    }
+  }
+  const endAt = t0 + tk.duration;
+  for (const m in voices) if (!voices[m].oneShot) endVoice(voices[m], endAt, rel); // 남은 소리 정리
+}
+
+// 잡음이 점점 줄어드는 소리(임펄스 응답)를 ConvolverNode에 넣어 공간 울림을 만든다
+function makeReverb(ctx, dest, amount) {
+  const input = ctx.createGain(), wet = ctx.createGain(), conv = ctx.createConvolver();
+  const sr = ctx.sampleRate, n = Math.floor(sr * 2), ir = ctx.createBuffer(2, n, sr);
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+  }
+  conv.buffer = ir; wet.gain.value = amount;
+  input.connect(dest); input.connect(conv); conv.connect(wet); wet.connect(dest);   // 원음 + 울림 섞기
+  return { input, wet };
+}
+
+// 조용한 구간을 기준으로 소리 덩어리(구간)를 찾는다. 반환값은 d 길이에 대한 0~1 비율
+function splitBySilence(d, sr, a, b, thPct, gapSec) {
+  const win = Math.max(1, Math.floor(sr * 0.01)), env = [];
+  let peak = 0;
+  for (let i = a; i + win <= b; i += win) {          // 10ms 단위 소리 크기(RMS)
+    let sum = 0;
+    for (let j = 0; j < win; j++) sum += d[i + j] * d[i + j];
+    const r = Math.sqrt(sum / win); env.push(r); if (r > peak) peak = r;
+  }
+  const thr = peak * thPct / 100, minGap = Math.max(1, Math.round(gapSec / 0.01));
+  const runs = []; let start = -1, gap = 0;
+  env.forEach((v, k) => {
+    if (v > thr) { if (start < 0) start = k; gap = 0; }
+    else if (start >= 0 && ++gap >= minGap) { runs.push([start, k - gap + 1]); start = -1; gap = 0; }
+  });
+  if (start >= 0) runs.push([start, env.length - gap]);
+  return runs.filter(r => r[1] - r[0] >= 6)           // 60ms 미만 잡음은 버림
+    .map(([s, e]) => ({ s: (a + Math.max(0, s - 3) * win) / d.length, e: (a + Math.min(env.length, e + 3) * win) / d.length }));
+}
+function takeTail(tk) {   // 마지막 건반 뒤에도 남는 소리 길이(여운 + 가장 긴 조각)
+  return tk.snap.rel + (tk.snap.clips && tk.snap.clips.length ? Math.max(...tk.snap.clips.map(c => c.duration)) : 0);
+}
+
+function encodeWav(buf) {
+  const ch = buf.numberOfChannels, n = buf.length, sr = buf.sampleRate;
+  const data = [];
+  let peak = 0;
+  for (let c = 0; c < ch; c++) {
+    const d = buf.getChannelData(c); data.push(d);
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+  }
+  const scale = peak > 0.99 ? 0.99 / peak : 1;   // 겹친 소리가 터지지(클리핑) 않게 낮춤
+  const view = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const wr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
+  wr(0, 'RIFF'); view.setUint32(4, 36 + n * ch * 2, true); wr(8, 'WAVE');
+  wr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, ch, true);
+  view.setUint32(24, sr, true); view.setUint32(28, sr * ch * 2, true); view.setUint16(32, ch * 2, true); view.setUint16(34, 16, true);
+  wr(36, 'data'); view.setUint32(40, n * ch * 2, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    const v = Math.max(-1, Math.min(1, data[c][i] * scale));
+    view.setInt16(o, Math.round(v < 0 ? v * 0x8000 : v * 0x7fff), true); o += 2;
+  }
+  return new Blob([view], { type: 'audio/wav' });
+}
+
+function vlq(v) {                    // MIDI 가변 길이 숫자
+  const b = [v & 0x7f]; v >>= 7;
+  while (v > 0) { b.unshift((v & 0x7f) | 0x80); v >>= 7; }
+  return b;
+}
+function encodeMidi(tk) {
+  const bpm = tk.bpm || 120, TPS = 8 * bpm, us = Math.round(60000000 / bpm);  // 480틱/박 → 초당 8×BPM틱
+  const body = [0x00, 0xFF, 0x51, 0x03, (us >> 16) & 255, (us >> 8) & 255, us & 255,  // 템포
+                0x00, 0xC0, 0x00];                          // 피아노 음색
+  let last = 0;
+  for (const ev of tk.events) {
+    const tick = Math.round(ev.t * TPS);
+    body.push(...vlq(tick - last)); last = tick;
+    if (ev.type === 'on') body.push(0x90, ev.midi, 100);
+    else if (ev.type === 'off') body.push(0x80, ev.midi, 0);
+    else body.push(0xB0, 64, ev.on ? 127 : 0);               // 서스테인 페달
+  }
+  const endTick = Math.max(last, Math.round((tk.duration + tk.snap.rel) * TPS));
+  body.push(...vlq(endTick - last), 0xFF, 0x2F, 0x00);
+  const len = body.length;
+  const head = [0x4D, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0]; // MThd, 포맷0, 트랙1, 480ppq
+  const trk = [0x4D, 0x54, 0x72, 0x6B, (len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255];
+  return new Blob([new Uint8Array([...head, ...trk, ...body])], { type: 'audio/midi' });
+}
+// </pure>
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+async function renderTake(tk) {
+  const sr = 44100;
+  const off = new OfflineAudioContext(2, Math.ceil((tk.duration + takeTail(tk) + 0.2 + (tk.reverb ? 2 : 0)) * sr), sr);
+  const out = off.createGain();
+  out.gain.value = tk.volume;
+  out.connect(makeReverb(off, off.destination, tk.reverb || 0).input);
+  scheduleTake(off, out, tk, 0);
+  return off.startRendering();
+}
+async function exportTake(tk, kind) {
+  try {
+    setStatus(kind === 'wav' ? 'WAV로 만드는 중…' : 'MIDI로 만드는 중…');
+    if (kind === 'wav') download(encodeWav(await renderTake(tk)), `${tk.name}.wav`);
+    else download(encodeMidi(tk), `${tk.name}.mid`);
+    setStatus(`${tk.name} 내보내기 완료`);
+  } catch (e) { setStatus('내보내지 못했습니다: ' + (e.message || e), true); }
+}
+
+// --- 연주 이벤트 기록 (noteOn/noteOff/setPedal 에서 호출) ---
+function nowSec() { return (performance.now() - takeStartMs) / 1000; }
+function recNote(type, midi, clip) { if (takeRecording) takeEvents.push({ t: nowSec(), type, midi, ...(clip !== undefined ? { clip } : {}) }); }
+function recPedal(on) { if (takeRecording) takeEvents.push({ t: nowSec(), type: 'pedal', on }); }
+
+let takeMetro = false, takeBpm = 100, takeLat = 0, takeRev = 0.2, counting = null;
+function startTake() {
+  if (seqMode && !clips.length) { setStatus('소리 조각이 없습니다. 먼저 조각을 만들어 주세요.', true); return; }
+  getCtx();
+  if (metroOn) {                 // 메트로놈이 켜져 있으면 1마디(4박) 카운트인 뒤에 녹음 시작
+    metroStop(); metroStart();
+    setStatus('카운트인… 4박 뒤에 녹음이 시작됩니다.');
+    counting = setTimeout(() => { counting = null; beginTake(); }, 4 * 60000 / getBpm() + 50);
+    updateTakeUI();
+  } else beginTake();
+}
+function cancelCount() { clearTimeout(counting); counting = null; setStatus('카운트인을 취소했습니다.'); updateTakeUI(); }
+function beginTake() {
+  takeEvents = []; takeStartMs = performance.now();
+  takeMetro = metroOn; takeBpm = getBpm();
+  takeLat = (audioCtx.outputLatency || 0) + (audioCtx.baseLatency || 0);   // 소리가 귀에 닿기까지의 지연
+  // 녹음 시작 시점의 소리 설정을 저장해 두면 나중에 설정을 바꿔도 같은 소리로 재생된다
+  takeSnap = seqMode
+    ? { src: 'seq', buffer: null, clips: clips.map(c => c.buffer), clipNames: clips.map(c => c.name), cutPrev: $('seqCut').checked, pitch: $('seqPitch').checked, root: 60, len: MAX_LEN, rel: parseFloat($('release').value), loop: false }
+    : { src: $('soundSel').value, buffer: playBuffer, root: rootMidi, len: parseFloat($('len').value), rel: parseFloat($('release').value), loop: $('loop').checked };
+  takeVol = parseFloat($('volume').value);
+  takeRev = parseFloat($('reverb').value);
+  if (pedalDown) takeEvents.push({ t: 0, type: 'pedal', on: true });
+  takeRecording = true;
+  $('soundSel').disabled = $('modeSel').disabled = true;       // 녹음 중 소리/모드 교체 금지
+  takeTimer = setInterval(() => {
+    const s = nowSec();
+    setStatus(`연주 녹음 중… ${s.toFixed(1)}초 (최대 ${MAX_TAKE_SEC}초)`);
+    if (s >= MAX_TAKE_SEC) stopTake();
+  }, 100);
+  updateTakeUI();
+}
+function stopTake() {
+  if (!takeRecording) return;
+  const end = nowSec();
+  for (const m of held) takeEvents.push({ t: end, type: 'off', midi: m });
+  if (pedalDown) takeEvents.push({ t: end, type: 'pedal', on: false });
+  takeRecording = false; clearInterval(takeTimer);
+  $('soundSel').disabled = $('modeSel').disabled = false;
+  if (takeMetro) {                     // 메트로놈 녹음: 출력 지연을 빼고, 원하면 박자 칸에 정렬
+    takeEvents.forEach(e => { e.t = Math.max(0, e.t - takeLat); });
+    if ($('quant').checked) takeEvents = quantizeEvents(takeEvents, takeBpm, parseInt($('quantDiv').value, 10));
+  }
+  const first = takeEvents.findIndex(e => e.type === 'on');
+  if (first < 0) { setStatus('연주가 녹음되지 않았습니다.', true); updateTakeUI(); return; }
+  const shift = takeEvents[first].t;   // 첫 음 앞의 빈 시간은 잘라냄
+  const ev = takeEvents.filter((e, i) => i >= first || e.type === 'pedal').map(e => ({ ...e, t: Math.max(0, e.t - shift) }));
+  const tk = { id: ++takeSeq, name: `연주 ${takeSeq}`, events: ev, duration: Math.max(Math.max(...takeEvents.map(e => e.t)) - shift, 0.1), snap: takeSnap, volume: takeVol, bpm: takeBpm, reverb: takeRev };
+  takes.push(tk);
+  setStatus(`${tk.name} 녹음 완료 (${tk.duration.toFixed(1)}초). 큐에 자동 저장됩니다.${$('quant').checked && !takeMetro ? ' (박자 맞추기는 메트로놈을 켜고 녹음할 때만 적용됩니다)' : ''}`);
+  saveTakes();
+  updateTakeUI();
+}
+
+// --- 큐 재생 ---
+function stopPlayback() {
+  if (!playing) return;
+  clearTimeout(playing.timer);
+  const bus = playing.bus;
+  bus.gain.setTargetAtTime(0, audioCtx.currentTime, 0.02);   // 곧바로 조용히
+  setTimeout(() => bus.disconnect(), 400);
+  playing = null; updateTakeUI();
+}
+function playTakes(list) {
+  stopPlayback();
+  if (!list.length) return;
+  const ctx = getCtx();
+  const bus = ctx.createGain();
+  bus.connect(masterGain);
+  let t0 = ctx.currentTime + 0.1;
+  for (const tk of list) {             // 큐 순서대로 이어 붙여 예약
+    scheduleTake(ctx, bus, tk, t0);
+    t0 += tk.duration + takeTail(tk) + 0.3;
+  }
+  playing = { bus, timer: setTimeout(() => { playing = null; updateTakeUI(); }, (t0 - ctx.currentTime) * 1000) };
+  updateTakeUI();
+}
+
+function moveTake(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= takes.length) return;
+  [takes[i], takes[j]] = [takes[j], takes[i]];
+  saveTakes();
+  updateTakeUI();
+}
+function updateTakeUI() {
+  const rec = takeRecording;
+  $('takeRecBtn').textContent = rec ? '■ 연주 녹음 끝내기' : counting ? '카운트인… (누르면 취소)' : '● 연주 녹음';
+  $('takeRecBtn').classList.toggle('recording', rec);
+  $('playAllBtn').disabled = rec || takes.length === 0;
+  $('clearBtn').disabled = rec || takes.length === 0;
+  $('stopPlayBtn').hidden = !playing;
+  const ol = $('takeList');
+  ol.textContent = '';
+  takes.forEach((tk, i) => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.className = 'tkname';
+    name.textContent = `${i + 1}. ${tk.name} · ${tk.duration.toFixed(1)}초 · ${tk.events.filter(e => e.type === 'on').length}음`;
+    li.appendChild(name);
+    const mk = (txt, fn, dis) => {
+      const b = document.createElement('button');
+      b.textContent = txt; b.onclick = fn; b.disabled = !!dis;
+      li.appendChild(b);
+    };
+    mk('▶ 재생', () => playTakes([tk]));
+    mk('게임', () => startGame(tk));
+    mk('▲', () => moveTake(i, -1), i === 0);
+    mk('▼', () => moveTake(i, 1), i === takes.length - 1);
+    mk('WAV', () => exportTake(tk, 'wav'));
+    mk('MIDI', () => exportTake(tk, 'midi'));
+    mk('삭제', () => { stopPlayback(); takes.splice(i, 1); saveTakes(); updateTakeUI(); });  // 재생 중이면 먼저 멈춤
+    ol.appendChild(li);
+  });
+}
+$('takeRecBtn').onclick = () => takeRecording ? stopTake() : counting ? cancelCount() : startTake();
+$('playAllBtn').onclick = () => playTakes(takes);
+$('stopPlayBtn').onclick = stopPlayback;
+$('clearBtn').onclick = () => { stopPlayback(); takes.length = 0; saveTakes(); updateTakeUI(); };
+$('exportSampleBtn').onclick = () => { if (customBuffer) download(encodeWav(customBuffer), '내소리.wav'); };
+updateTakeUI();
+
+// ===== 리버브 슬라이더 =====
+$('reverb').oninput = e => {
+  const v = parseFloat(e.target.value);
+  $('rvVal').textContent = Math.round(v * 100) + '%';
+  if (reverbWet) reverbWet.gain.value = v;
+};
+
+// ===== 메트로놈 + 박자 맞추기(퀀타이즈) =====
+let metroOn = false, metroTimer = null, nextBeat = 0, beatIdx = 0;
+const getBpm = () => Math.min(220, Math.max(40, parseInt($('bpm').value, 10) || 100));
+function metroStart() {              // 오디오 시계로 0.15초 앞까지 클릭음을 미리 예약 (setInterval 흔들림 방지)
+  const ctx = getCtx();
+  nextBeat = ctx.currentTime + 0.05; beatIdx = 0;
+  metroTimer = setInterval(() => {
+    while (nextBeat < ctx.currentTime + 0.15) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = beatIdx % 4 === 0 ? 1500 : 1000;   // 첫 박만 높은 소리
+      g.gain.setValueAtTime(0.3, nextBeat);
+      g.gain.exponentialRampToValueAtTime(0.001, nextBeat + 0.05);
+      o.connect(g).connect(ctx.destination);                  // 마스터를 거치지 않아 내보내기에 안 섞임
+      o.start(nextBeat); o.stop(nextBeat + 0.06);
+      nextBeat += 60 / getBpm(); beatIdx++;
+    }
+  }, 25);
+}
+function metroStop() { clearInterval(metroTimer); metroTimer = null; }
+$('bpm').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('bpm').onchange = e => { e.target.value = getBpm(); };
+$('metroBtn').onclick = () => {
+  metroOn = !metroOn;
+  metroOn ? metroStart() : metroStop();
+  $('metroBtn').textContent = metroOn ? '메트로놈 끄기' : '메트로놈 켜기';
+  $('metroBtn').classList.toggle('on', metroOn);
+};
+// 시작 시각을 가까운 박자 칸에 맞추고, 음 길이는 그대로 유지
+function quantizeEvents(evs, bpm, div) {
+  const step = 60 / bpm / div, delta = {};
+  const out = evs.map((e, i) => {
+    const c = { ...e, i };
+    if (e.type === 'on') { const q = Math.round(e.t / step) * step; delta[e.midi] = q - e.t; c.t = q; }
+    else if (e.type === 'off') { c.t = Math.max(0, e.t + (delta[e.midi] || 0)); delete delta[e.midi]; }
+    return c;
+  });
+  return out.sort((a, b) => a.t - b.t || a.i - b.i).map(({ i, ...e }) => e);
+}
+
+// ===== 큐 저장 (새로고침해도 남게) =====
+const bufData = new WeakMap();       // AudioBuffer -> 저장용 데이터 (같은 소리는 한 번만 복사)
+function bufToData(b) {
+  if (!bufData.has(b)) bufData.set(b, { sampleRate: b.sampleRate, channels: Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i).slice()) });
+  return bufData.get(b);
+}
+let saveTimer = null;
+function saveTakes() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    try {
+      const list = takes.map(tk => ({
+        id: tk.id, name: tk.name, events: tk.events, duration: tk.duration, volume: tk.volume, bpm: tk.bpm, reverb: tk.reverb,
+        snap: { src: tk.snap.src, root: tk.snap.root, len: tk.snap.len, rel: tk.snap.rel, loop: tk.snap.loop,
+                data: tk.snap.src === 'mine' ? bufToData(tk.snap.buffer) : null,
+                clips: tk.snap.clips ? tk.snap.clips.map(bufToData) : null, clipNames: tk.snap.clipNames, cutPrev: tk.snap.cutPrev, pitch: tk.snap.pitch }  // 기본 소리는 이름만, 내 소리는 데이터까지
+      }));
+      await dbRun('readwrite', st => st.put(list, 'takes'));
+    } catch (e) { setStatus('큐를 저장하지 못했습니다: ' + (e.message || e), true); }
+  }, 300);
+}
+(async function loadTakes() {
+  try {
+    const list = await dbRun('readonly', st => st.get('takes'));
+    if (!list || !list.length) return;
+    const cache = new Map();
+    for (const r of list) {
+      let buffer = presets[r.snap.src];
+      if (r.snap.src === 'mine' && r.snap.data) {
+        const d = r.snap.data;
+        if (!cache.has(d)) {
+          const b = new AudioBuffer({ length: d.channels[0].length, sampleRate: d.sampleRate, numberOfChannels: d.channels.length });
+          d.channels.forEach((c, i) => b.copyToChannel(c, i));
+          bufData.set(b, d); cache.set(d, b);
+        }
+        buffer = cache.get(d);
+      }
+      const clipBufs = r.snap.clips ? r.snap.clips.map(d => { if (!cache.has(d)) cache.set(d, dataToBuffer(d)); return cache.get(d); }) : null;
+      takes.push({ ...r, snap: { ...r.snap, buffer: buffer || presets.piano, clips: clipBufs } });
+      takeSeq = Math.max(takeSeq, r.id);
+    }
+    updateTakeUI();
+  } catch (e) { /* 저장소를 못 쓰는 환경이면 빈 큐로 시작 */ }
+})();
+
+// ===== 리듬 게임 =====
+const FALL = 2, PERFECT_W = 0.08, GOOD_W = 0.16;   // 낙하 시간 / 판정 허용 오차(초)
+const LANES = LAST_MIDI - FIRST_MIDI + 1;
+const gcv = $('gameCv'), gx = gcv.getContext('2d');
+const game = { active: false, notes: [], t0: 0, endT: 0, score: 0, combo: 0, maxCombo: 0, counts: {}, msg: null, raf: 0 };
+const isBlackKey = m => [1, 3, 6, 8, 10].includes(m % 12);
+const gameTime = () => performance.now() / 1000 - game.t0;
+
+function startGame(tk) {
+  stopPlayback();
+  const notes = tk.events.filter(e => e.type === 'on').map(e => ({ t: e.t, midi: e.midi, hit: false, miss: false }));
+  Object.assign(game, { active: true, notes, t0: performance.now() / 1000 + 2, endT: Math.max(...notes.map(n => n.t)),
+                        score: 0, combo: 0, maxCombo: 0, counts: { perfect: 0, good: 0, miss: 0 }, msg: null });
+  $('gameSec').hidden = false;
+  $('gameInfo').textContent = `${tk.name} · ${notes.length}음`;
+  $('gameResult').textContent = '내려오는 음표가 아래 선에 닿을 때 해당 건반을 누르세요.';
+  $('gameSec').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  cancelAnimationFrame(game.raf);
+  game.raf = requestAnimationFrame(gameLoop);
+}
+// 내가 친 건반(noteOn)이 판정선 근처의 같은 음표와 맞는지 확인
+function gameHit(midi) {
+  if (!game.active) return;
+  const t = gameTime();
+  let best = null;
+  for (const n of game.notes) {          // 음표는 시간순이라 판정 범위를 벗어나면 중단
+    if (n.t - t > GOOD_W) break;
+    if (n.hit || n.miss || n.midi !== midi) continue;
+    const d = Math.abs(n.t - t);
+    if (d <= GOOD_W && (!best || d < best.d)) best = { n, d };
+  }
+  if (!best) return;
+  best.n.hit = true;
+  const perfect = best.d <= PERFECT_W;
+  game.counts[perfect ? 'perfect' : 'good']++;
+  game.combo++; game.maxCombo = Math.max(game.maxCombo, game.combo);
+  game.score += (perfect ? 100 : 50) * (1 + Math.min(game.combo, 50) / 50);   // 콤보가 쌓일수록 점수 최대 2배
+  game.msg = { text: perfect ? 'PERFECT' : 'GOOD', until: t + 0.4 };
+}
+function gameLoop() {
+  if (!game.active) return;
+  const t = gameTime(), W = gcv.width, H = gcv.height, laneW = W / LANES, hitY = H - 50;
+  for (const n of game.notes) {          // 놓친 음표 처리
+    if (!n.hit && !n.miss && t - n.t > GOOD_W) { n.miss = true; game.counts.miss++; game.combo = 0; game.msg = { text: 'MISS', until: t + 0.4 }; }
+  }
+  gx.fillStyle = '#16212e'; gx.fillRect(0, 0, W, H);
+  for (let i = 0; i < LANES; i++) { gx.fillStyle = isBlackKey(FIRST_MIDI + i) ? '#1d2b3b' : '#223244'; gx.fillRect(i * laneW + 1, 0, laneW - 2, H); }
+  gx.fillStyle = '#7fd1c7'; gx.fillRect(0, hitY, W, 3);
+  gx.font = '14px sans-serif'; gx.textAlign = 'center';
+  for (const n of game.notes) {
+    if (n.hit) continue;
+    const y = hitY - (n.t - t) / FALL * hitY, x = (n.midi - FIRST_MIDI) * laneW;
+    if (y < -20 || y > H) continue;
+    gx.fillStyle = n.miss ? '#555f6b' : isBlackKey(n.midi) ? '#f2a65a' : '#7fd1c7';
+    gx.fillRect(x + 2, y - 14, laneW - 4, 18);
+    gx.fillStyle = '#10202e'; gx.fillText(midiToLabel[n.midi] || '', x + laneW / 2, y);
+  }
+  gx.fillStyle = '#fff'; gx.textAlign = 'left'; gx.font = 'bold 20px sans-serif';
+  gx.fillText(`점수 ${Math.round(game.score)}   콤보 ${game.combo}`, 12, 28);
+  gx.textAlign = 'center';
+  if (t < 0) { gx.font = 'bold 64px sans-serif'; gx.fillText(String(Math.ceil(-t)), W / 2, H / 2); }
+  if (game.msg && game.msg.until > t) { gx.font = 'bold 28px sans-serif'; gx.fillText(game.msg.text, W / 2, hitY - 30); }
+  if (t > game.endT + 1) return endGame(true);
+  game.raf = requestAnimationFrame(gameLoop);
+}
+function endGame(done) {
+  game.active = false; cancelAnimationFrame(game.raf);
+  if (!done) { $('gameResult').textContent = '게임을 멈췄습니다.'; return; }
+  const c = game.counts, acc = Math.round((c.perfect + c.good) / game.notes.length * 100);
+  const grade = acc >= 95 ? 'S' : acc >= 85 ? 'A' : acc >= 70 ? 'B' : 'C';
+  $('gameResult').textContent = `등급 ${grade} · 점수 ${Math.round(game.score)} · 정확도 ${acc}% · PERFECT ${c.perfect} / GOOD ${c.good} / MISS ${c.miss} · 최대 콤보 ${game.maxCombo}`;
+}
+$('gameStopBtn').onclick = () => endGame(false);
+
+// ===== 순서 모드: 소리 조각 + 연달아 치기 =====
+const SEQ_OFF = 10;                  // 리셋 시간 슬라이더가 이 값이면 "리셋 안 함"
+const clips = [];                    // 소리 조각: { name, buffer }
+let seqMode = false, seqIdx = 0, seqTimer = null;
+let segs = [], drag = null;          // 나누기 미리보기 구간 { s, e } (0~1 비율)
+
+function dataToBuffer(d) {
+  const b = new AudioBuffer({ length: d.channels[0].length, sampleRate: d.sampleRate, numberOfChannels: d.channels.length });
+  d.channels.forEach((c, i) => b.copyToChannel(c, i));
+  bufData.set(b, d);
+  return b;
+}
+// 구간을 잘라 정규화 + 5ms 페이드 (buildCustomBuffer와 같은 처리)
+function sliceBuffer(src, s0, e0) {
+  const sr = src.sampleRate, s = Math.floor(src.length * s0), e = Math.max(Math.floor(src.length * e0), s + 1);
+  const buf = new AudioBuffer({ length: e - s, sampleRate: sr, numberOfChannels: src.numberOfChannels });
+  let peak = 0;
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    d.set(src.getChannelData(ch).subarray(s, e));
+    for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
+  }
+  const norm = peak > 0 ? 0.9 / peak : 1, fade = Math.min(Math.floor(sr * 0.005), Math.floor(buf.length / 2));
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) {
+      let g = norm;
+      if (i < fade) g *= i / fade; else if (i > d.length - fade) g *= (d.length - i) / fade;
+      d[i] *= g;
+    }
+  }
+  return buf;
+}
+
+// --- 조각 저장/불러오기 ---
+let clipSaveTimer = null;
+function saveClips() {
+  clearTimeout(clipSaveTimer);
+  clipSaveTimer = setTimeout(async () => {
+    try { await dbRun('readwrite', st => st.put(clips.map(c => ({ name: c.name, data: bufToData(c.buffer) })), 'clips')); }
+    catch (e) { setStatus('조각을 저장하지 못했습니다: ' + (e.message || e), true); }
+  }, 300);
+}
+(async function loadClips() {
+  try {
+    const list = await dbRun('readonly', st => st.get('clips'));
+    if (!list) return;
+    list.forEach(r => clips.push({ name: r.name, buffer: dataToBuffer(r.data) }));
+    renderClips();
+  } catch (e) { /* 저장소를 못 쓰는 환경이면 빈 목록으로 시작 */ }
+})();
+
+// --- 조각 목록 / 순서 칩 UI ---
+function renderChips() {
+  const box = $('seqChips');
+  box.textContent = '';
+  if (!clips.length) { box.textContent = '소리 조각이 없습니다. "내 소리 만들기"에서 녹음한 뒤 조각으로 나눠 주세요.'; return; }
+  clips.forEach((c, i) => {
+    const s = document.createElement('span');
+    s.className = 'chip' + (i === seqIdx ? ' next' : '');   // 다음에 나올 조각을 강조
+    s.textContent = c.name;
+    box.appendChild(s);
+  });
+}
+function clipsChanged() { seqIdx = 0; saveClips(); renderClips(); }
+function renderClips() {
+  const ol = $('clipList');
+  ol.textContent = '';
+  clips.forEach((c, i) => {
+    const li = document.createElement('li');
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.value = c.name; inp.maxLength = 12; inp.style.width = '110px';
+    inp.setAttribute('aria-label', `조각 ${i + 1} 이름`);
+    inp.onchange = () => { c.name = inp.value.trim() || `조각 ${i + 1}`; saveClips(); renderChips(); };
+    const info = document.createElement('span');
+    info.className = 'tkname'; info.textContent = `${i + 1}. ${c.buffer.duration.toFixed(2)}초`;
+    li.append(info, inp);
+    const mk = (txt, fn, dis) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = fn; b.disabled = !!dis; li.appendChild(b); };
+    mk('▶', () => { const s = getCtx().createBufferSource(); s.buffer = c.buffer; s.connect(masterGain); s.start(); });
+    mk('▲', () => { [clips[i - 1], clips[i]] = [clips[i], clips[i - 1]]; clipsChanged(); }, i === 0);
+    mk('▼', () => { [clips[i + 1], clips[i]] = [clips[i], clips[i + 1]]; clipsChanged(); }, i === clips.length - 1);
+    mk('삭제', () => { clips.splice(i, 1); clipsChanged(); });
+    ol.appendChild(li);
+  });
+  $('clearClipsBtn').disabled = !clips.length;
+  renderChips();
+}
+$('clearClipsBtn').onclick = () => { clips.length = 0; clipsChanged(); };
+
+// --- 나누기: 자동 / N등분 / 직접 추가 + 끌어서 조정 ---
+function drawSegs() {
+  const w = canvas.width, h = canvas.height;
+  g2d.font = 'bold 28px sans-serif'; g2d.textAlign = 'left';
+  segs.forEach((g, i) => {
+    g2d.fillStyle = 'rgba(242,166,90,0.28)'; g2d.fillRect(g.s * w, 0, (g.e - g.s) * w, h);
+    g2d.fillStyle = '#c0661a'; g2d.fillRect(g.s * w, 0, 3, h); g2d.fillRect(g.e * w - 3, 0, 3, h);
+    g2d.fillText(String(i + 1), g.s * w + 8, 32);
+  });
+}
+function setSegs(list) {
+  segs = list;
+  $('segInfo').textContent = list.length ? `${list.length}개 구간 — 파형의 주황색 경계를 끌어서 고칠 수 있습니다.` : '';
+  $('segApplyBtn').disabled = !list.length;
+  drawWave();
+}
+$('autoSplitBtn').onclick = () => {
+  if (!recordedBuffer) { setStatus('먼저 녹음하거나 파일을 불러오세요.', true); return; }
+  const d = recordedBuffer.getChannelData(0);
+  const list = splitBySilence(d, recordedBuffer.sampleRate, Math.floor(d.length * trimStart), Math.floor(d.length * trimEnd),
+                              parseFloat($('silTh').value), parseFloat($('silLen').value));
+  if (!list.length) { setStatus('나눌 구간을 찾지 못했습니다. 무음 기준을 낮춰 보세요.', true); return; }
+  setSegs(list);
+};
+$('evenSplitBtn').onclick = () => {
+  if (!recordedBuffer) { setStatus('먼저 녹음하거나 파일을 불러오세요.', true); return; }
+  const n = Math.min(32, Math.max(2, parseInt($('splitN').value, 10) || 5)), w = (trimEnd - trimStart) / n;
+  setSegs(Array.from({ length: n }, (_, i) => ({ s: trimStart + i * w, e: trimStart + (i + 1) * w })));
+};
+$('segApplyBtn').onclick = () => {
+  clips.length = 0;
+  segs.forEach((g, i) => clips.push({ name: `조각 ${i + 1}`, buffer: sliceBuffer(recordedBuffer, g.s, g.e) }));
+  setSegs([]);
+  clipsChanged();
+  setStatus(`소리 조각 ${clips.length}개를 만들었습니다. 위에서 "순서 모드"를 고르면 연달아 칠 수 있습니다.`);
+};
+$('addTrimBtn').onclick = () => {
+  if (!recordedBuffer) { setStatus('먼저 녹음하거나 파일을 불러오세요.', true); return; }
+  clips.push({ name: `조각 ${clips.length + 1}`, buffer: sliceBuffer(recordedBuffer, trimStart, trimEnd) });
+  clipsChanged();
+};
+canvas.style.touchAction = 'none';
+const ratioX = e => { const r = canvas.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+canvas.addEventListener('pointerdown', e => {
+  if (!segs.length) return;
+  const x = ratioX(e);
+  let best = null;
+  segs.forEach((g, i) => ['s', 'e'].forEach(k => { const d = Math.abs(g[k] - x); if (d < 0.015 && (!best || d < best.d)) best = { i, k, d }; }));
+  if (best) { drag = best; canvas.setPointerCapture(e.pointerId); }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const g = segs[drag.i], x = ratioX(e);
+  if (drag.k === 's') g.s = Math.min(x, g.e - 0.005); else g.e = Math.max(x, g.s + 0.005);
+  drawWave();
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('pointercancel', () => { drag = null; });
+
+// --- 모드 전환 / 설정 ---
+$('modeSel').onchange = e => {
+  seqMode = e.target.value === 'seq';
+  $('seqSec').hidden = !seqMode;
+  seqIdx = 0; clearTimeout(seqTimer);
+  renderChips();
+  e.target.blur();
+};
+$('seqReset').oninput = e => {
+  const v = parseFloat(e.target.value);
+  $('seqResetVal').textContent = v >= SEQ_OFF ? '리셋 안 함' : v.toFixed(1) + '초';
+};
+['seqEnd'].forEach(id => { $(id).onchange = e => e.target.blur(); });
+
+// --- 건반을 누를 때: 다음 조각 재생 ---
+function seqNoteOn(midi) {
+  if (!clips.length) { setStatus('소리 조각이 없습니다. "내 소리 만들기"에서 조각을 만들어 주세요.', true); return; }
+  const ctx = getCtx(), resetSec = parseFloat($('seqReset').value);
+  clearTimeout(seqTimer);                                   // 마지막으로 친 시점부터 리셋 시간을 잰다
+  if (resetSec < SEQ_OFF) seqTimer = setTimeout(() => { seqIdx = 0; renderChips(); }, resetSec * 1000);
+  if (seqIdx >= clips.length) {                             // 끝까지 갔을 때
+    const end = $('seqEnd').value;
+    if (end === 'loop') seqIdx = 0; else if (end === 'last') seqIdx = clips.length - 1; else return;
+  }
+  const idx = seqIdx++;
+  if ($('seqCut').checked) for (const m in activeVoices) if (activeVoices[m].oneShot) releaseVoice(+m, 0.03);  // 이전 소리 끊기
+  const src = ctx.createBufferSource();
+  src.buffer = clips[idx].buffer;
+  src.playbackRate.value = $('seqPitch').checked ? Math.pow(2, (midi - 60) / 12) : 1;   // 기본은 원음 그대로
+  const gain = ctx.createGain();
+  src.connect(gain).connect(masterGain);
+  src.start();
+  activeVoices[midi] = { src, gain, oneShot: true };
+  src.onended = () => {
+    if (activeVoices[midi] && activeVoices[midi].src === src) { delete activeVoices[midi]; setKeyUI(midi, false); }
+  };
+  setKeyUI(midi, true);
+  held.add(midi); recNote('on', midi, idx); gameHit(midi);
+  renderChips();
+}
+renderClips();
 
 // ===== 설정 UI =====
 for (let m = 36; m <= 84; m++) {
@@ -569,6 +1319,7 @@ UPPER_CODES.forEach((c, i) => midiToLabel[60 + i] = prettyCode(c)); // 60~64 는
 // 컴퓨터 키보드 입력 (한글 입력 상태여도 동작하도록 e.code 사용)
 window.addEventListener('keydown', e => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { setPedal(true); return; }
+  if (e.target.tagName === 'INPUT' && ['number', 'text'].includes(e.target.type)) return;  // BPM 입력 중에는 피아노 키 무시
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const m = codeToMidi[e.code];
   if (m !== undefined) { e.preventDefault(); noteOn(m); }
