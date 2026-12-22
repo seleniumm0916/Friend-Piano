@@ -1,0 +1,9 @@
+{
+  "name": "piano-jam-server",
+  "version": "1.0.0",
+  "description": "샘플 피아노 온라인 합주용 중계 서버 (방 코드 + 닉네임)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
