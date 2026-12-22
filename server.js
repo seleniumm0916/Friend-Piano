@@ -17,7 +17,7 @@ const server = http.createServer((req, res) => {          // 호스팅 서비스
   const o = req.headers.origin;
   const cors = o && (!ALLOWED.length || ALLOWED.includes(o)) ? { 'Access-Control-Allow-Origin': o } : {};
   if (req.url === '/rooms') {                             // 방 목록: 비공개방과 비밀번호는 내보내지 않는다
-    const list = [...rooms].filter(([, r]) => r.type !== 'private').map(([code, r]) => ({ code, title: r.title, type: r.type, n: r.players.size, max: MAX_PLAYERS }));
+    const list = [...rooms].filter(([, r]) => r.type !== 'private' && r.players.size).map(([code, r]) => ({ code, title: r.title, host: (r.players.get(r.host) || {}).name || '', type: r.type, n: r.players.size, max: MAX_PLAYERS }));
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors });
     return res.end(JSON.stringify(list));
   }
@@ -70,11 +70,16 @@ wss.on('connection', (ws, req) => {
     if ([...r.bans.values()].some(b => b.ip === ip || (cid && b.cid === cid))) return fail('이 방에서 차단되었습니다.');
     if (r.players.size >= MAX_PLAYERS) return fail(`방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)`);
     if ([...r.players.values()].some(p => p.name === name)) return fail('이미 사용 중인 닉네임입니다.');
-    room = r; roomCode = code; me = { id: nextId++, name };
+    clearTimeout(r.timer);                                  // 새로고침으로 돌아온 경우 방 삭제 취소
+    room = r; roomCode = code; me = { id: nextId++, name, cid };
     r.players.set(me.id, { ws, name, cid, ip });
     if (!r.host) r.host = me.id;                           // 처음 들어온 사람(만든 사람)이 방장
     send(ws, { t: 'joined', host: r.host, metro: metroState(r), id: me.id, room: code, title: r.title, type: r.type, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
     relay({ t: 'peer-join', id: me.id, name });
+    if (r.old && cid && r.old.cid === cid && Date.now() < r.old.until) {   // 방장이 30초 안에 돌아오면 다시 방장
+      r.host = me.id; r.old = null; all(r, { t: 'host', id: me.id });
+    }
+    if (r.host === me.id) sendBans(r);
   }
 
   ws.on('message', raw => {
@@ -124,8 +129,15 @@ wss.on('connection', (ws, req) => {
     if (!room) return;
     room.players.delete(me.id);
     relay({ t: 'leave', id: me.id });
-    if (!room.players.size) rooms.delete(roomCode);        // 빈 방은 정리
-    else if (room.host === me.id) { room.host = room.players.keys().next().value; all(room, { t: 'host', id: room.host }); sendBans(room); }
+    if (room.host === me.id) {
+      room.old = { cid: me.cid, until: Date.now() + 30000 };
+      room.host = room.players.size ? room.players.keys().next().value : 0;
+      if (room.host) { all(room, { t: 'host', id: room.host }); sendBans(room); }
+    }
+    if (!room.players.size) {                              // 빈 방은 30초 뒤 정리(새로고침 대비)
+      const r = room, code = roomCode;
+      r.timer = setTimeout(() => { if (!r.players.size) rooms.delete(code); }, 30000);
+    }
   });
   ws.on('error', () => {});
 });
