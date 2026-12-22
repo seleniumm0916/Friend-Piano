@@ -80,9 +80,43 @@
   .sub.err { color: var(--rec); }
   .white.rem { background: #f6c28b; }
   .black.rem { background: #c0661a; }
+
+#gate { position: fixed; inset: 0; z-index: 50; background: var(--bg); overflow: auto; padding: 32px 16px; }
+#gate > div { max-width: 640px; margin: 0 auto; }
+#gate input, #gate select { font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 6px; max-width: 100%; }
+#gate h3 { margin: 24px 0 8px; font-size: 1.05rem; }
+.big { display: block; width: 100%; padding: 32px; margin-top: 12px; font-size: 1.4rem; font-weight: 700; text-align: left; }
+.big small { display: block; font-size: .9rem; font-weight: 400; color: var(--sub); }
+#roomList button { display: flex; justify-content: space-between; gap: 12px; width: 100%; margin-bottom: 6px; }
+#jamBox .opts, #jamBox summary { display: none; }
+#jamBox:not(.in) { display: none; }
+#roomHead { font-size: 1.2rem; font-weight: 700; }
+#jamPlayers { display: grid; gap: 10px; margin: 12px 0; }
+.card { border-left: 6px solid var(--c); padding-left: 10px; }
+.who { font-weight: 600; color: var(--c); }
+.mini { position: relative; display: flex; height: 48px; pointer-events: none; }
+.mini .white { flex: 1; background: var(--key-w); border: 1px solid var(--line); }
+.mini .black { position: absolute; top: 0; height: 60%; width: 1.3%; transform: translateX(-50%); background: var(--key-b); z-index: 1; }
+.mini .lit { background: var(--c); }
 </style>
 </head>
 <body>
+<div id="gate">
+<div id="vHome"><h1>어떻게 연주할까요?</h1>
+<button class="big" id="goSolo">혼자 연주하기<small>바로 피아노를 엽니다</small></button>
+<button class="big" id="goTogether">함께 연주하기<small>방에 들어가 친구와 합주합니다</small></button></div>
+<div id="vLobby" hidden>
+<button id="goHome">처음으로</button>
+<h3>닉네임</h3><input id="nick" maxlength="12">
+<h3>바로 방 만들기</h3><div class="row"><input id="title" maxlength="20" placeholder="방 이름 (선택)">
+<select id="type"><option value="public">공개방</option><option value="locked">잠김 방</option><option value="private">비공개방</option></select>
+<input id="newPw" type="password" maxlength="32" placeholder="비밀번호" hidden><button id="make">방 만들기</button></div>
+<h3>코드로 참가하기</h3><div class="row"><input id="code" inputmode="numeric" maxlength="6" placeholder="6자리 코드">
+<input id="codePw" type="password" maxlength="32" placeholder="비밀번호 (잠김 방만)"><button id="byCode">참가</button></div>
+<p class="sub" id="lobbyMsg" role="status"></p>
+<h3>서버 목록</h3><div id="roomList">불러오는 중… 서버가 잠들어 있으면 1분쯤 걸립니다.</div>
+</div></div>
+
 <main>
   <h1>녹음해서 치는 피아노</h1>
   <p class="desc">기본 소리로 바로 치거나, 내 소리를 녹음해서 건반으로 만들 수 있습니다.</p>
@@ -727,6 +761,7 @@ $('delBtn').onclick = async () => {
 function setKeyUI(midi, on) {
   const el = document.querySelector(`[data-midi="${midi}"]`);
   if (el) el.classList.toggle('on', on);
+  if (typeof lit === 'function') lit(myCard, midi, on);
 }
 
 function noteOn(midi) {
@@ -1469,7 +1504,7 @@ function seqNoteOn(midi) {
 renderClips();
 
 // ===== 온라인 합주 =====
-const JAM_DEFAULT_SERVER = '';       // 서버를 배포한 뒤 여기에 wss://… 주소를 넣어 두면 입력 없이 접속된다
+const JAM_DEFAULT_SERVER = 'wss://friend-piano.onrender.com';       // 서버를 배포한 뒤 여기에 wss://… 주소를 넣어 두면 입력 없이 접속된다
 let ws = null, jamMe = null;
 const peers = new Map();             // 다른 참가자 id → { name, inst, voices: {}, sus: Set, pedal }
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -1477,10 +1512,11 @@ const store = {
   get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장소를 못 쓰면 매번 입력 */ } },
 };
-$('jamUrl').value = store.get('jamUrl') || JAM_DEFAULT_SERVER;
+$('jamUrl').value = JAM_DEFAULT_SERVER;
+let pending = null;
 $('jamName').value = store.get('jamName');
 $('jamRoom').value = store.get('jamRoom');
-const jamInfo = (msg, err) => { $('jamInfo').textContent = msg; $('jamInfo').className = 'sub' + (err ? ' err' : ''); };
+const jamInfo = (msg, err) => { $('lobbyMsg').textContent = msg; $('jamInfo').textContent = msg; $('jamInfo').className = 'sub' + (err ? ' err' : ''); };
 const jamSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
 
 // 내 연주를 서버로 보낸다 (recNote / recPedal 에서 호출). 순서 모드는 조각이 사람마다 달라서 보내지 않는다
@@ -1509,15 +1545,15 @@ function remoteOn(p, m) {
                                      len: MAX_LEN, rel: 0.3, loop: known && sustainedPresets.has(inst) }, key, now);
   }
   p.voices[key] = v;
-  remoteKeyUI(key, true);
+  remoteKeyUI(key, true); lit(p.card, key, true);
 }
 function remoteOff(p, key) {
   const v = p.voices[key];
   if (!v) return;
-  if (v.oneShot) { remoteKeyUI(key, false); return; }          // 조각·드럼은 손을 떼도 끝까지
+  if (v.oneShot) { remoteKeyUI(key, false); lit(p.card, key, false); return; }          // 조각·드럼은 손을 떼도 끝까지
   if (p.pedal) { p.sus.add(key); return; }                      // 상대가 페달을 밟고 있으면 유지
   endVoice(v, audioCtx.currentTime, 0.3);
-  delete p.voices[key]; remoteKeyUI(key, false);
+  delete p.voices[key]; remoteKeyUI(key, false); lit(p.card, key, false);
 }
 function remotePedal(p, on) {
   p.pedal = on;
@@ -1530,18 +1566,25 @@ function removePeer(id) {
   peers.delete(id);
   renderPeers();
 }
+var myCard = null;
+function lit(card, midi, on) { const k = card && card.querySelector(`[data-n="${midi}"]`); if (k) k.classList.toggle('lit', on); }
+function makeCard(hue) {                  // 참가자 한 명의 이름표 + 작은 피아노
+  const card = document.createElement('div'), head = document.createElement('div'), mini = $('piano').cloneNode(true);
+  card.className = 'card'; card.style.setProperty('--c', `hsl(${hue} 70% 45%)`); head.className = 'who';
+  mini.removeAttribute('id'); mini.className = 'mini';
+  mini.querySelectorAll('[data-midi]').forEach(k => { k.dataset.n = k.dataset.midi; delete k.dataset.midi; k.textContent = ''; k.removeAttribute('title'); k.classList.remove('on', 'rem'); });
+  card.append(head, mini);
+  return card;
+}
 function renderPeers() {
   const box = $('jamPlayers');
-  box.textContent = '';
-  if (!jamMe) { box.textContent = '접속하지 않았습니다.'; return; }
-  const add = (name, inst, mine) => {
-    const s = document.createElement('span');
-    s.className = 'chip' + (mine ? ' next' : '');
-    s.textContent = `${name}${mine ? ' (나)' : ''} · ${instLabel(inst)}`;     // textContent라서 닉네임에 HTML이 있어도 안전
-    box.appendChild(s);
-  };
-  add($('jamName').value.trim(), curKit || $('soundSel').value, true);
-  peers.forEach(p => add(p.name, p.inst, false));
+  if (!jamMe) { box.textContent = ''; myCard = null; return; }
+  const put = (card, id, label) => { card.firstChild.textContent = label; if (card.parentNode !== box) box.appendChild(card); };
+  myCard = myCard || makeCard(jamMe * 137 % 360);
+  put(myCard, jamMe, `${$('jamName').value.trim()} (나), ${instLabel(curKit || $('soundSel').value)}`);
+  peers.forEach((p, id) => { p.card = p.card || makeCard(id * 137 % 360); put(p.card, id, `${p.name}, ${instLabel(p.inst)}`); });
+  [...box.children].forEach(c => { if (c !== myCard && ![...peers.values()].some(p => p.card === c)) c.remove(); });
+  $('jamCount').textContent = `참가자 ${peers.size + 1}명`;
 }
 
 // --- 서버 메시지 처리 ---
@@ -1551,7 +1594,7 @@ function jamRecv(m) {
     jamMe = m.id;
     peers.clear();
     m.players.forEach(pl => peers.set(pl.id, newPeer(String(pl.name))));
-    jamInfo(`방 "${m.room}"에 접속했습니다. 같은 방 코드로 접속한 사람과 함께 연주할 수 있습니다.`);
+    showRoom(m);
     renderPeers();
   } else if (m.t === 'peer-join') { peers.set(m.id, newPeer(String(m.name))); jamInfo(`${m.name}님이 들어왔습니다.`); renderPeers(); }
   else if (m.t === 'leave') { const p = peers.get(m.id); if (p) jamInfo(`${p.name}님이 나갔습니다.`); removePeer(m.id); }
@@ -1570,6 +1613,7 @@ function jamDisconnected(msg) {
   $('jamBtn').textContent = '접속';
   renderPeers();
   if (msg) jamInfo(msg);
+  if (mode === 'together') showView('lobby');
 }
 function jamConnect() {
   const url = $('jamUrl').value.trim(), name = $('jamName').value.trim(), room = $('jamRoom').value.trim();
@@ -1582,7 +1626,7 @@ function jamConnect() {
   ws = sock;
   $('jamBtn').textContent = '나가기';
   jamInfo('접속 중… (서버가 잠들어 있었다면 최대 1분쯤 걸릴 수 있습니다)');
-  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', room, name, pw: $('jamPw').value }));
+  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name, ...pending }));
   sock.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } jamRecv(m); };
   sock.onerror = () => { if (ws === sock) jamInfo('서버에 연결하지 못했습니다. 주소와 서버 상태를 확인하세요.', true); };
   sock.onclose = () => { if (ws === sock) { const wasIn = jamMe !== null; jamDisconnected(wasIn ? '연결이 끊어졌습니다.' : ''); } };
@@ -1666,6 +1710,68 @@ window.addEventListener('keyup', e => {
   if (m !== undefined) noteOff(m);
 });
 window.addEventListener('blur', () => { setPedal(false); stopAllVoices(); }); // 창을 벗어나면 페달 해제
+
+// ===== 시작 화면과 로비 =====
+var mode = 'home', timer = null;
+function showView(v) {
+  clearTimeout(timer);
+  $('gate').hidden = v === 'none'; $('vHome').hidden = v !== 'home'; $('vLobby').hidden = v !== 'lobby';
+  if (v !== 'none') $('jamBox').classList.remove('in');
+  if (v === 'lobby') loadRooms();
+}
+async function loadRooms() {
+  clearTimeout(timer);
+  const box = $('roomList');
+  try {
+    const list = await (await fetch(JAM_DEFAULT_SERVER.replace(/^ws/, 'http') + '/rooms')).json();
+    if (!Array.isArray(list)) throw new Error();
+    box.textContent = list.length ? '' : '열린 방이 없습니다. 방을 만들어 보세요.';
+    for (const r of list) {
+      const b = document.createElement('button'), a = document.createElement('span'), c = document.createElement('span');
+      a.textContent = `${r.type === 'locked' ? '🔒 ' : ''}${r.title}`; c.textContent = `${r.n}/${r.max}명`;
+      b.append(a, c);
+      b.onclick = () => {
+        $('code').value = r.code;
+        if (r.type === 'locked' && !$('codePw').value) { $('codePw').focus(); $('lobbyMsg').textContent = '비밀번호를 입력하고 참가를 누르세요.'; }
+        else enter({ code: r.code, pw: $('codePw').value });
+      };
+      box.appendChild(b);
+    }
+  } catch (e) { box.textContent = '서버에 연결하는 중입니다. 잠시만 기다려 주세요.'; }
+  if (!$('vLobby').hidden && !$('gate').hidden) { clearTimeout(timer); timer = setTimeout(loadRooms, 4000); }
+}
+function enter(msg) {
+  if (ws) return;
+  const name = $('nick').value.trim();
+  if (!name) { $('lobbyMsg').textContent = '닉네임을 먼저 입력하세요.'; $('nick').focus(); return; }
+  getCtx();
+  pending = msg; $('jamName').value = name; $('jamRoom').value = 'room';
+  jamConnect();
+}
+function showRoom(m) {
+  showView('none'); $('jamBox').classList.add('in'); $('jamBox').open = true;
+  const label = { public: '공개방', locked: '잠김 방', private: '비공개방' }[m.type] || '';
+  $('roomHead').textContent = `${m.title} (${label}), 참가 코드 ${m.room}`;
+  jamInfo('친구에게 참가 코드를 알려 주세요.');
+}
+const head = document.createElement('div');
+head.innerHTML = '<div id="roomHead"></div><div class="row"><span id="jamCount"></span></div>';
+head.lastChild.appendChild($('jamBtn'));
+$('jamBox').insertBefore(head, $('jamInfo'));
+document.querySelector('main').insertBefore($('jamBox'), document.querySelector('main section'));
+$('nick').value = store.get('jamName');
+$('goSolo').onclick = () => { mode = 'solo'; showView('none'); };
+$('goTogether').onclick = () => { mode = 'together'; showView('lobby'); };
+$('goHome').onclick = () => { if (ws) { const s = ws; ws = null; s.close(); jamDisconnected(''); } mode = 'home'; showView('home'); };
+$('type').onchange = () => { $('newPw').hidden = $('type').value !== 'locked'; };
+$('make').onclick = () => {
+  if ($('type').value === 'locked' && !$('newPw').value) { $('lobbyMsg').textContent = '잠김 방 비밀번호를 입력하세요.'; return; }
+  enter({ create: { title: $('title').value, type: $('type').value }, pw: $('newPw').value });
+};
+$('byCode').onclick = () => /^\d{6}$/.test($('code').value) ? enter({ code: $('code').value, pw: $('codePw').value }) : ($('lobbyMsg').textContent = '6자리 숫자 코드를 입력하세요.');
+const back = document.createElement('button');
+back.textContent = '처음으로'; back.onclick = $('goHome').onclick;
+document.querySelector('main').prepend(back);
 </script>
 </body>
 </html>
