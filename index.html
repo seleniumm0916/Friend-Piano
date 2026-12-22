@@ -145,6 +145,14 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 .react { bottom: 90px; font-size: 1.8rem; animation: up 2s ease-out forwards; }
 .count { top: 40%; left: 0; right: 0; text-align: center; font-size: 6rem; color: var(--wave); }
 @keyframes up { to { transform: translateY(-45vh); opacity: 0; } }
+#vkb div { display: flex; gap: 4px; margin-top: 4px; }
+#vkb div:nth-child(even) { margin-bottom: 8px; }
+#vkb kbd { width: 8%; max-width: 40px; padding: 8px 0; text-align: center; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+#vkb kbd:empty { visibility: hidden; }
+#vkb kbd.soon { background: #ffe9a8; }
+#vkb kbd.now { background: var(--wave); color: #fff; }
+.mini .black { width: .8%; }
+#piano { min-width: 1100px; }
 </style>
 </head>
 <body>
@@ -353,7 +361,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
 const MAX_LEN = 5;                      // 음 길이 슬라이더 최대값 = "끝까지"
-const FIRST_MIDI = 48, LAST_MIDI = 76;  // C3 ~ E5
+const FIRST_MIDI = 48, LAST_MIDI = 100;  // C3 ~ E7 (Space를 누르면 두 옥타브 위)
 const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
 let audioCtx = null, masterGain = null;
@@ -1577,7 +1585,7 @@ const jamSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o))
 // 내 연주를 서버로 보낸다 (recNote / recPedal 에서 호출). 순서 모드는 조각이 사람마다 달라서 보내지 않는다
 function jamNote(type, midi, clip) {
   if (!jamMe) return;
-  jamSend({ t: 'note', k: type, m: midi, c: clip, i: seqMode ? 'seq' : curKit || $('soundSel').value, p: $('seqPitch').checked, v: parseFloat($('volume').value) });
+  jamSend({ t: 'note', k: type, m: midi, c: clip, i: seqMode ? 'seq' : curKit || $('soundSel').value, p: $('seqPitch').checked, rv: +$('reverb').value, len: +$('len').value, rel: +$('release').value, loop: $('loop').checked, v: parseFloat($('volume').value) });
 }
 
 // --- 다른 사람의 연주를 내 스피커로 재생 ---
@@ -1592,23 +1600,25 @@ function remoteOn(p, m) {
   const ctx = getCtx(), now = ctx.currentTime, key = m.m, inst = String(m.i || '');
   if (p.inst !== inst) { p.inst = inst; renderPeers(); }
   if (p.voices[key]) endVoice(p.voices[key], now, 0.03);
-  if (!p.out) { p.out = ctx.createGain(); p.out.connect(mixIn); }
+  if (!p.out) { p.out = ctx.createGain(); p.fx = makeReverb(ctx, outBus, 0); p.out.connect(p.fx.input); }
+  p.fx.wet.gain.value = m.rv || 0;                             // 친구의 리버브·길이·여운은 친구 설정대로
+  const fx = { len: m.len || MAX_LEN, rel: m.rel ?? 0.3, loop: !!m.loop };
   p.sv = Number.isFinite(m.v) ? m.v / 0.7 : 1;
   p.out.gain.value = p.sv * (p.mix ?? 1);                      // 친구 볼륨 × 내가 정한 비율     // 상대의 볼륨(기본 0.7 = 그대로)
   let v;
   const mine = p.smp && p.smp[inst === 'seq' ? m.c + 1 : 0];
   if (inst === 'seq') {                                   // 상대의 순서 모드 조각 (아직 못 받았으면 조용히)
     if (!mine) return;
-    v = makeVoice(ctx, p.out, { root: 60, len: MAX_LEN, rel: 0.3, pitch: !!m.p }, key, now, mine.buffer);
+    v = makeVoice(ctx, p.out, { root: 60, pitch: !!m.p, ...fx }, key, now, mine.buffer);
     v.oneShot = true;
   } else if (inst === 'mine' && mine) {                   // 상대가 녹음한 내 소리
-    v = makeVoice(ctx, p.out, { buffer: mine.buffer, root: mine.root, len: MAX_LEN, rel: 0.3, loop: false }, key, now);
+    v = makeVoice(ctx, p.out, { buffer: mine.buffer, root: mine.root, ...fx }, key, now);
   } else if (has(kits, inst) && Number.isInteger(m.c) && kitBufs(inst)[m.c]) {            // 드럼·퍼커션: 건반마다 다른 소리
-    v = makeVoice(ctx, p.out, { root: 60, len: MAX_LEN, rel: 0.3 }, key, now, kitBufs(inst)[m.c]);
+    v = makeVoice(ctx, p.out, { root: 60, ...fx }, key, now, kitBufs(inst)[m.c]);
   } else {                                                                          // 그 밖: 상대가 고른 악기(모르는 악기면 피아노)
     const known = has(presets, inst);
     v = makeVoice(ctx, p.out, { buffer: known ? presets[inst] : presets.piano, root: known && has(presetRoot, inst) ? presetRoot[inst] : 60,
-                                     len: MAX_LEN, rel: 0.3, loop: known && sustainedPresets.has(inst) }, key, now);
+                                     ...fx, loop: known && sustainedPresets.has(inst) }, key, now);
   }
   p.voices[key] = v;
   remoteKeyUI(key, true); lit(p.card, key, true);
@@ -1731,7 +1741,8 @@ pedalBtn.addEventListener('pointerdown', () => setPedal(true));
 // ===== 건반 만들기 =====
 const LOWER_CODES = ['KeyZ','KeyS','KeyX','KeyD','KeyC','KeyV','KeyG','KeyB','KeyH','KeyN','KeyJ','KeyM','Comma','KeyL','Period','Semicolon','Slash'];
 const UPPER_CODES = ['KeyQ','Digit2','KeyW','Digit3','KeyE','KeyR','Digit5','KeyT','Digit6','KeyY','Digit7','KeyU','KeyI','Digit9','KeyO','Digit0','KeyP'];
-const codeToMidi = {};
+const codeToMidi = {}, heldCodes = {};
+var spaceUp = 0;
 LOWER_CODES.forEach((c, i) => codeToMidi[c] = 48 + i);
 UPPER_CODES.forEach((c, i) => codeToMidi[c] = 60 + i);
 const midiToLabel = {};
@@ -1778,15 +1789,17 @@ window.addEventListener('keydown', e => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { setPedal(true); return; }
   if (e.target.tagName === 'INPUT' && ['number', 'text', 'password'].includes(e.target.type)) return;  // BPM 입력 중에는 피아노 키 무시
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  const m = codeToMidi[e.code];
-  if (m !== undefined) { e.preventDefault(); noteOn(m); }
+  if (e.code === 'Space') { e.preventDefault(); spaceUp = 24; return; }
+  const base = codeToMidi[e.code];
+  if (base !== undefined) { e.preventDefault(); const m = base + spaceUp; heldCodes[e.code] = m; noteOn(m); }
 });
 window.addEventListener('keyup', e => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { setPedal(false); return; }
-  const m = codeToMidi[e.code];
-  if (m !== undefined) noteOff(m);
+  if (e.code === 'Space') { e.preventDefault(); spaceUp = 0; return; }
+  const m = heldCodes[e.code];
+  if (m !== undefined) { delete heldCodes[e.code]; noteOff(m); }
 });
-window.addEventListener('blur', () => { setPedal(false); stopAllVoices(); }); // 창을 벗어나면 페달 해제
+window.addEventListener('blur', () => { spaceUp = 0; setPedal(false); stopAllVoices(); }); // 창을 벗어나면 페달 해제
 
 // ===== 시작 화면과 로비 =====
 var mode = 'home', timer = null;
@@ -1987,6 +2000,7 @@ function roomUI() {
   const amHost = hostId === jamMe;
   ['rmBpm', 'rmBeats', 'rmBtn'].forEach(id => { $(id).disabled = !amHost; });
   countBtn.disabled = !amHost;
+  songUI();
   $('rmBtn').textContent = rmState.on ? '정지' : '시작';
   $('rmInfo').textContent = amHost ? '내가 방장입니다. 메트로놈은 모두에게 적용됩니다.' : '메트로놈은 방장이 설정합니다.';
   if (myCard && amHost) myCard.firstChild.textContent += ' 👑';
@@ -2011,7 +2025,7 @@ function roomUI() {
   });
 }
 function roomMsg(m) {
-  if (fxMsg(m)) return true;
+  if (fxMsg(m) || songMsg(m)) return true;
   if (m.t === 'joined') { roomCodeNow = m.room; }
   if (m.t === 'joined') { hostId = m.host; $('chatLog').textContent = ''; setTimeout(() => rmApply(m.metro)); return false; }
   if (m.t === 'bans') showBans(m.list);
@@ -2025,7 +2039,7 @@ function roomMsg(m) {
   else return false;
   return true;
 }
-function roomReset() { showBans([]); clearInterval(rmTimer); rmState = { on: false, bpm: 90, beats: 4 }; hostId = 0; if (roomPanel) $('rmBeat').textContent = ''; }
+function roomReset() { if (typeof stopGuide === 'function' && $('guide')) { stopGuide(); $('suggests').textContent = ''; curSong = ''; amReady = false; } showBans([]); clearInterval(rmTimer); rmState = { on: false, bpm: 90, beats: 4 }; hostId = 0; if (roomPanel) $('rmBeat').textContent = ''; }
 const banBox = document.createElement('div');
 settings.appendChild(banBox);
 function showBans(list) {                  // 방장만 받는 차단 목록
@@ -2165,6 +2179,66 @@ function clickOut(ctx) {          // 방 메트로놈은 녹음되는 길(outBus
   if (!clickBus) { clickBus = ctx.createGain(); clickBus.connect(ctx.destination); }
   clickBus.gain.value = totalVol();
   return clickBus;
+}
+
+// ===== 파트별 합주곡 =====  음:박  (드럼: 48 킥, 50 스네어, 52 하이햇)
+const notes = str => str.split(' ').map(x => x.split(':').map(Number));
+const beatDrum = bars => Array.from({ length: bars }, () => notes('48:1 52:1 50:1 52:1')).flat();
+const SONGS = {
+  star: { name: '작은 별', bpm: 90,
+    violin: '60:1 60:1 67:1 67:1 69:1 69:1 67:2 65:1 65:1 64:1 64:1 62:1 62:1 60:2', piano: '48:4 53:2 48:2 53:2 48:2 55:2 48:2', bars: 4 },
+  ode: { name: '환희의 송가', bpm: 96,
+    violin: '64:1 64:1 65:1 67:1 67:1 65:1 64:1 62:1 60:1 60:1 62:1 64:1 64:1.5 62:0.5 62:2', piano: '48:4 55:4 48:4 55:4', bars: 4 },
+  mary: { name: '떴다 떴다 비행기', bpm: 100,
+    violin: '64:1 62:1 60:1 62:1 64:1 64:1 64:2 62:1 62:1 62:2 64:1 67:1 67:2', piano: '48:4 48:4 55:4 48:4', bars: 4 },
+};
+const PARTS = [['피아노', 'piano'], ['바이올린', 'violin'], ['드럼', 'drums']];
+const songBox = document.createElement('div');
+songBox.innerHTML = `<h3>합주곡</h3><div class="row"><select id="songSel" aria-label="곡"><option value="">자유 연주</option>${Object.entries(SONGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select>
+<button id="pickBtn"></button><select id="partSel" aria-label="파트">${PARTS.map((p, i) => `<option value="${i}">${p[0]}</option>`).join('')}</select><button id="readyBtn">준비</button></div>
+<p class="sub" id="songInfo"></p><div id="suggests" class="row"></div><div id="guide" hidden><b id="guideText"></b><div id="vkb"></div></div>`;
+$('jamBox').insertBefore(songBox, $('jamPlayers'));
+['23 567 90', 'QWERTYUIOP', 'SD GHJ L;', 'ZXCVBNM,./'].forEach(row => {
+  const line = document.createElement('div');
+  for (const ch of row) { const k = document.createElement('kbd'); k.textContent = ch.trim(); if (ch !== ' ') k.dataset.k = ch; line.appendChild(k); }
+  $('vkb').appendChild(line);
+});
+let curSong = '', amReady = false, guideTimer = null;
+const keyName = midi => midiToLabel[midi] || '';
+function stopGuide() { clearInterval(guideTimer); $('guide').hidden = true; }
+function playSong(id) {
+  const song = SONGS[id], part = +$('partSel').value, inst = PARTS[part][1];
+  stopGuide();
+  $('modeSel').value = $('modeSel').options[0].value; $('modeSel').dispatchEvent(new Event('change'));
+  $('soundSel').value = inst; $('soundSel').dispatchEvent(new Event('change'));
+  let beat = 0;
+  const seq = (part === 2 ? beatDrum(song.bars) : notes(song[inst])).map(([midi, len]) => { const n = { midi, at: beat * 60 / song.bpm }; beat += len; return n; });
+  const t0 = performance.now() / 1000 + 3, end = beat * 60 / song.bpm;
+  $('guide').hidden = false;
+  guideTimer = setInterval(() => {
+    const now = performance.now() / 1000 - t0;
+    let i = -1; while (i + 1 < seq.length && seq[i + 1].at <= now) i++;
+    const cur = now >= 0 ? seq[i] : null, next = seq[i + 1];
+    $('vkb').querySelectorAll('[data-k]').forEach(k => { k.className = cur && keyName(cur.midi) === k.dataset.k ? 'now' : next && keyName(next.midi) === k.dataset.k ? 'soon' : ''; });
+    $('guideText').textContent = now < 0 ? `${Math.ceil(-now)}초 뒤 시작` : `${PARTS[part][0]}: ${seq.slice(i, i + 8).map(n => keyName(n.midi)).join(' ')}`;
+    if (now > end + 1) stopGuide();
+  }, 40);
+}
+$('pickBtn').onclick = () => jamSend({ t: hostId === jamMe ? 'pick' : 'suggest', id: $('songSel').value });
+$('readyBtn').onclick = () => { $('readyBtn').blur(); getCtx(); amReady = !amReady; jamSend({ t: 'ready', on: amReady, part: +$('partSel').value }); };
+function songUI() { $('pickBtn').textContent = hostId === jamMe ? '이 곡 선택' : '이 곡 추천'; $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong; }
+function songMsg(m) {
+  if (m.t === 'song') {
+    if (m.id !== curSong) { amReady = false; stopGuide(); }
+    curSong = m.id; if (!m.ready) amReady = false;
+    $('songInfo').textContent = m.id ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '자유 연주 중';
+    songUI();
+  } else if (m.t === 'suggest') {
+    jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
+    if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
+  } else if (m.t === 'play') playSong(m.id);
+  else return false;
+  return true;
 }
 </script>
 </body>
