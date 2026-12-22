@@ -94,6 +94,7 @@
 #jamPlayers { display: grid; gap: 10px; margin: 12px 0; }
 .card { border-left: 6px solid var(--c); padding-left: 10px; }
 .who { font-weight: 600; color: var(--c); }
+.mini[hidden] { display: none; }
 .mini { position: relative; display: flex; height: 48px; pointer-events: none; }
 .mini .white { flex: 1; background: var(--key-w); border: 1px solid var(--line); }
 .mini .black { position: absolute; top: 0; height: 60%; width: 1.3%; transform: translateX(-50%); background: var(--key-b); z-index: 1; }
@@ -1581,6 +1582,7 @@ function renderPeers() {
   if (!jamMe) { box.textContent = ''; myCard = null; return; }
   const put = (card, id, label) => { card.firstChild.textContent = label; if (card.parentNode !== box) box.appendChild(card); };
   myCard = myCard || makeCard(jamMe * 137 % 360);
+  myCard.lastChild.hidden = true;
   put(myCard, jamMe, `${$('jamName').value.trim()} (나), ${instLabel(curKit || $('soundSel').value)}`);
   peers.forEach((p, id) => { p.card = p.card || makeCard(id * 137 % 360); put(p.card, id, `${p.name}, ${instLabel(p.inst)}`); });
   [...box.children].forEach(c => { if (c !== myCard && ![...peers.values()].some(p => p.card === c)) c.remove(); });
@@ -1760,8 +1762,8 @@ head.lastChild.appendChild($('jamBtn'));
 $('jamBox').insertBefore(head, $('jamInfo'));
 document.querySelector('main').insertBefore($('jamBox'), document.querySelector('main section'));
 $('nick').value = store.get('jamName');
-$('goSolo').onclick = () => { mode = 'solo'; showView('none'); };
-$('goTogether').onclick = () => { mode = 'together'; showView('lobby'); };
+$('goSolo').onclick = () => { mode = 'solo'; back.hidden = false; showView('none'); };
+$('goTogether').onclick = () => { mode = 'together'; back.hidden = true; showView('lobby'); };
 $('goHome').onclick = () => { if (ws) { const s = ws; ws = null; s.close(); jamDisconnected(''); } mode = 'home'; showView('home'); };
 $('type').onchange = () => { $('newPw').hidden = $('type').value !== 'locked'; };
 $('make').onclick = () => {
@@ -1772,6 +1774,8 @@ $('byCode').onclick = () => /^\d{6}$/.test($('code').value) ? enter({ code: $('c
 const back = document.createElement('button');
 back.textContent = '처음으로'; back.onclick = $('goHome').onclick;
 document.querySelector('main').prepend(back);
+// 시작 화면·로비에서는 건반 단축키를 막는다
+window.addEventListener('keydown', e => { if (!$('gate').hidden) e.stopImmediatePropagation(); }, true);
 </script>
 </body>
 </html>
