@@ -24,7 +24,7 @@ const server = http.createServer((req, res) => {          // 호스팅 서비스
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', ...cors });
   res.end('piano jam server ok');
 });
-const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });   // 메시지 1KB 초과는 거부
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });   // 메시지 1KB 초과는 거부
 
 server.on('upgrade', (req, socket, head) => {
   const origin = req.headers.origin;
@@ -32,10 +32,14 @@ server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
 });
 
+const all = (r, o) => { for (const p of r.players.values()) send(p.ws, o); };
+const metroState = r => ({ ...r.metro, elapsed: Date.now() - r.since });
+
 wss.on('connection', ws => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   let me = null, room = null, roomCode = '';
+  let lastChat = 0;
   let tokens = 60, last = Date.now();                      // 초당 60개까지만 처리(도배 방지)
   setTimeout(() => { if (!me) ws.close(); }, 10000);       // 10초 안에 입장 안 하면 끊음
 
@@ -51,15 +55,18 @@ wss.on('connection', ws => {
       if (type === 'locked' && !pw) return fail('잠김 방은 비밀번호가 필요합니다.');
       if (rooms.size >= 100) return fail('방이 너무 많습니다. 잠시 후 다시 시도하세요.');
       do code = String(Math.floor(100000 + Math.random() * 900000)); while (rooms.has(code));
-      r = { title: clean(m.create.title, 20) || `${name}의 방`, type, pw: type === 'locked' ? pw : '', players: new Map() };
+      r = { title: clean(m.create.title, 20) || `${name}의 방`, type, pw: type === 'locked' ? pw : '', players: new Map(), bans: new Set(), host: 0, metro: { on: false, bpm: 90, beats: 4 }, since: 0 };
       rooms.set(code, r);
     } else if (!r) return fail('해당 코드의 방이 없습니다.');
     else if (r.type === 'locked' && r.pw !== pw) return fail('방 비밀번호가 맞지 않습니다.');
+    const cid = clean(m.cid, 40);
+    if (cid && r.bans.has(cid)) return fail('이 방에서 차단되었습니다.');
     if (r.players.size >= MAX_PLAYERS) return fail(`방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)`);
     if ([...r.players.values()].some(p => p.name === name)) return fail('이미 사용 중인 닉네임입니다.');
     room = r; roomCode = code; me = { id: nextId++, name };
-    r.players.set(me.id, { ws, name });
-    send(ws, { t: 'joined', id: me.id, room: code, title: r.title, type: r.type, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
+    r.players.set(me.id, { ws, name, cid });
+    if (!r.host) r.host = me.id;                           // 처음 들어온 사람(만든 사람)이 방장
+    send(ws, { t: 'joined', host: r.host, metro: metroState(r), id: me.id, room: code, title: r.title, type: r.type, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
     relay({ t: 'peer-join', id: me.id, name });
   }
 
@@ -71,12 +78,31 @@ wss.on('connection', ws => {
     try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m.t !== 'string') return;
     if (!me) { if (m.t === 'join') join(m); return; }
-    if (m.t === 'note') {                                  // 건반 누름/뗌: 값 검사 후 같은 방 사람들에게 전달
+    if (!room.players.has(me.id)) return;                   // 내보낸 사람의 남은 메시지는 무시
+    if (m.t === 'chat') {
+      const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+      if (text && now - lastChat >= 500) { lastChat = now; all(room, { t: 'chat', name: me.name, text }); }
+    } else if (m.t === 'kick' || m.t === 'ban') {
+      const target = room.players.get(m.id);
+      if (room.host !== me.id || m.id === me.id || !target) return;
+      if (m.t === 'ban' && target.cid) room.bans.add(target.cid);
+      send(target.ws, { t: 'kicked', msg: m.t === 'ban' ? '방장이 차단했습니다.' : '방장이 내보냈습니다.' });
+      target.ws.close();
+    } else if (m.t === 'metro') {
+      if (room.host !== me.id) return;
+      const bpm = Math.round(Number(m.bpm)), beats = Number(m.beats);
+      if (!(bpm >= 40 && bpm <= 240) || ![2, 3, 4, 6].includes(beats)) return;
+      room.metro = { on: !!m.on, bpm, beats }; room.since = now;
+      all(room, { t: 'metro', metro: metroState(room) });
+    } else if (m.t === 'note') {                                  // 건반 누름/뗌: 값 검사 후 같은 방 사람들에게 전달
       const k = m.k === 'on' ? 'on' : m.k === 'off' ? 'off' : null;
       const midi = Number.isInteger(m.m) ? m.m : -1;
       const clip = Number.isInteger(m.c) ? m.c : undefined;
       if (!k || midi < 0 || midi > 127 || (clip !== undefined && (clip < 0 || clip > 31))) return;
-      relay({ t: 'note', id: me.id, k, m: midi, c: clip, i: clean(m.i, 12) });
+      relay({ t: 'note', id: me.id, k, m: midi, c: clip, p: !!m.p, v: Math.min(1, Math.max(0, Number(m.v ?? 0.7) || 0)), i: clean(m.i, 12) });
+    } else if (m.t === 'smp') {                            // 녹음한 소리 조각 전달
+      const ok = [m.s, m.r, m.i, m.n].every(Number.isInteger) && m.s >= 0 && m.s <= 32 && m.r >= 0 && m.r <= 127 && m.n <= 32 && m.i >= 0 && m.i < m.n;
+      if (ok && typeof m.d === 'string' && m.d.length <= 12000) relay({ t: 'smp', id: me.id, s: m.s, r: m.r, i: m.i, n: m.n, d: m.d });
     } else if (m.t === 'pedal') {
       relay({ t: 'pedal', id: me.id, on: !!m.on });
     }
@@ -87,6 +113,7 @@ wss.on('connection', ws => {
     room.players.delete(me.id);
     relay({ t: 'leave', id: me.id });
     if (!room.players.size) rooms.delete(roomCode);        // 빈 방은 정리
+    else if (room.host === me.id) { room.host = room.players.keys().next().value; all(room, { t: 'host', id: room.host }); }
   });
   ws.on('error', () => {});
 });

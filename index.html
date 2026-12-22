@@ -99,6 +99,13 @@
 .mini .white { flex: 1; background: var(--key-w); border: 1px solid var(--line); }
 .mini .black { position: absolute; top: 0; height: 60%; width: 1.3%; transform: translateX(-50%); background: var(--key-b); z-index: 1; }
 .mini .lit { background: var(--c); }
+.vol { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.vol span { width: 9em; }
+.vol input { flex: 1; max-width: 320px; }
+#chatLog { height: 140px; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; overflow-wrap: anywhere; }
+#chatText { flex: 1; }
+#rmBpm { width: 5em; }
+.row.admin[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -248,7 +255,7 @@
     </div>
     <p class="sub" id="jamInfo">같은 방 코드로 접속한 사람끼리 서로의 연주가 들립니다. 방을 처음 만든 사람이 비밀번호를 정합니다.</p>
     <div id="jamPlayers" class="chips"></div>
-    <p class="sub">상대가 고른 악기 소리로 들리고, 인터넷 지연 때문에 상대 연주는 조금(보통 0.05~0.3초) 늦게 들립니다. "내 소리"로 녹음한 소리와 순서 모드는 상대에게 전달되지 않습니다(상대 화면에서는 피아노로 들립니다).</p>
+    <p class="sub">상대가 고른 악기 소리로 들리고, 인터넷 지연 때문에 상대 연주는 조금(보통 0.05~0.3초) 늦게 들립니다. 녹음한 "내 소리"와 순서 모드 조각(각 8초까지)은 같은 방 사람에게 전송됩니다. 전송에 몇 초 걸릴 수 있습니다.</p>
   </details>
 
   <section id="gameSec" hidden>
@@ -311,6 +318,7 @@ const FIRST_MIDI = 48, LAST_MIDI = 76;  // C3 ~ E5
 const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
 let audioCtx = null, masterGain = null;
+var outBus = null, mixIn = null;
 let recordedBuffer = null;   // 녹음/불러온 원본
 let customBuffer = null;     // 구간을 자른 "내 소리"
 let playBuffer = null;       // 지금 연주에 쓰는 버퍼
@@ -335,7 +343,11 @@ function getCtx() {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     masterGain = audioCtx.createGain();
     masterGain.gain.value = parseFloat($('volume').value);
-    const rv = makeReverb(audioCtx, audioCtx.destination, parseFloat($('reverb').value));
+    outBus = audioCtx.createGain();                 // 전체 볼륨: 마지막에 모두에게 적용
+    outBus.gain.value = totalVol();
+    outBus.connect(audioCtx.destination);
+    const rv = makeReverb(audioCtx, outBus, parseFloat($('reverb').value));
+    mixIn = rv.input;                               // 친구 소리는 내 볼륨을 거치지 않고 여기로
     reverbWet = rv.wet;
     masterGain.connect(rv.input);
   }
@@ -1464,6 +1476,7 @@ canvas.addEventListener('pointercancel', () => { drag = null; });
 $('modeSel').onchange = e => {
   stopAllVoices();
   seqMode = e.target.value === 'seq';
+  filterSounds();
   $('seqSec').hidden = !seqMode;
   seqIdx = 0; clearTimeout(seqTimer);
   renderChips();
@@ -1522,12 +1535,13 @@ const jamSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o))
 
 // 내 연주를 서버로 보낸다 (recNote / recPedal 에서 호출). 순서 모드는 조각이 사람마다 달라서 보내지 않는다
 function jamNote(type, midi, clip) {
-  if (!jamMe || seqMode) return;
-  jamSend({ t: 'note', k: type, m: midi, c: clip, i: curKit || $('soundSel').value });
+  if (!jamMe) return;
+  jamSend({ t: 'note', k: type, m: midi, c: clip, i: seqMode ? 'seq' : curKit || $('soundSel').value, p: $('seqPitch').checked, v: parseFloat($('volume').value) });
 }
 
 // --- 다른 사람의 연주를 내 스피커로 재생 ---
 const instLabel = v => {
+  if (v === 'seq') return '순서 모드';
   if (!v) return '대기 중';
   const o = $('soundSel').querySelector(`option[value="${CSS.escape(v)}"]`);
   return o ? o.textContent : '피아노';
@@ -1537,12 +1551,22 @@ function remoteOn(p, m) {
   const ctx = getCtx(), now = ctx.currentTime, key = m.m, inst = String(m.i || '');
   if (p.inst !== inst) { p.inst = inst; renderPeers(); }
   if (p.voices[key]) endVoice(p.voices[key], now, 0.03);
+  if (!p.out) { p.out = ctx.createGain(); p.out.connect(mixIn); }
+  p.sv = Number.isFinite(m.v) ? m.v / 0.7 : 1;
+  p.out.gain.value = p.sv * (p.mix ?? 1);                      // 친구 볼륨 × 내가 정한 비율     // 상대의 볼륨(기본 0.7 = 그대로)
   let v;
-  if (has(kits, inst) && Number.isInteger(m.c) && kitBufs(inst)[m.c]) {            // 드럼·퍼커션: 건반마다 다른 소리
-    v = makeVoice(ctx, masterGain, { root: 60, len: MAX_LEN, rel: 0.3 }, key, now, kitBufs(inst)[m.c]);
+  const mine = p.smp && p.smp[inst === 'seq' ? m.c + 1 : 0];
+  if (inst === 'seq') {                                   // 상대의 순서 모드 조각 (아직 못 받았으면 조용히)
+    if (!mine) return;
+    v = makeVoice(ctx, p.out, { root: 60, len: MAX_LEN, rel: 0.3, pitch: !!m.p }, key, now, mine.buffer);
+    v.oneShot = true;
+  } else if (inst === 'mine' && mine) {                   // 상대가 녹음한 내 소리
+    v = makeVoice(ctx, p.out, { buffer: mine.buffer, root: mine.root, len: MAX_LEN, rel: 0.3, loop: false }, key, now);
+  } else if (has(kits, inst) && Number.isInteger(m.c) && kitBufs(inst)[m.c]) {            // 드럼·퍼커션: 건반마다 다른 소리
+    v = makeVoice(ctx, p.out, { root: 60, len: MAX_LEN, rel: 0.3 }, key, now, kitBufs(inst)[m.c]);
   } else {                                                                          // 그 밖: 상대가 고른 악기(모르는 악기면 피아노)
     const known = has(presets, inst);
-    v = makeVoice(ctx, masterGain, { buffer: known ? presets[inst] : presets.piano, root: known && has(presetRoot, inst) ? presetRoot[inst] : 60,
+    v = makeVoice(ctx, p.out, { buffer: known ? presets[inst] : presets.piano, root: known && has(presetRoot, inst) ? presetRoot[inst] : 60,
                                      len: MAX_LEN, rel: 0.3, loop: known && sustainedPresets.has(inst) }, key, now);
   }
   p.voices[key] = v;
@@ -1578,6 +1602,7 @@ function makeCard(hue) {                  // 참가자 한 명의 이름표 + �
   return card;
 }
 function renderPeers() {
+  if (typeof friendRows === 'function') friendRows();
   const box = $('jamPlayers');
   if (!jamMe) { box.textContent = ''; myCard = null; return; }
   const put = (card, id, label) => { card.firstChild.textContent = label; if (card.parentNode !== box) box.appendChild(card); };
@@ -1587,11 +1612,14 @@ function renderPeers() {
   peers.forEach((p, id) => { p.card = p.card || makeCard(id * 137 % 360); put(p.card, id, `${p.name}, ${instLabel(p.inst)}`); });
   [...box.children].forEach(c => { if (c !== myCard && ![...peers.values()].some(p => p.card === c)) c.remove(); });
   $('jamCount').textContent = `참가자 ${peers.size + 1}명`;
+  if (typeof roomUI === 'function') roomUI();
 }
 
 // --- 서버 메시지 처리 ---
 const newPeer = name => ({ name, inst: '', voices: {}, sus: new Set(), pedal: false });
 function jamRecv(m) {
+  if (roomMsg(m)) return;
+  if (m.t === 'joined' || m.t === 'peer-join') sent = {};       // 새 사람이 오면 내 소리를 다시 보낸다
   if (m.t === 'joined') {
     jamMe = m.id;
     peers.clear();
@@ -1601,6 +1629,7 @@ function jamRecv(m) {
   } else if (m.t === 'peer-join') { peers.set(m.id, newPeer(String(m.name))); jamInfo(`${m.name}님이 들어왔습니다.`); renderPeers(); }
   else if (m.t === 'leave') { const p = peers.get(m.id); if (p) jamInfo(`${p.name}님이 나갔습니다.`); removePeer(m.id); }
   else if (m.t === 'error') jamInfo(String(m.msg), true);
+  else if (m.t === 'smp') recvSample(m);
   else if (m.t === 'note') {
     const p = peers.get(m.id);
     if (!p || !Number.isInteger(m.m) || m.m < 0 || m.m > 127) return;
@@ -1615,6 +1644,7 @@ function jamDisconnected(msg) {
   $('jamBtn').textContent = '접속';
   renderPeers();
   if (msg) jamInfo(msg);
+  roomReset();
   if (mode === 'together') showView('lobby');
 }
 function jamConnect() {
@@ -1628,7 +1658,7 @@ function jamConnect() {
   ws = sock;
   $('jamBtn').textContent = '나가기';
   jamInfo('접속 중… (서버가 잠들어 있었다면 최대 1분쯤 걸릴 수 있습니다)');
-  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name, ...pending }));
+  sock.onopen = () => sock.send(JSON.stringify({ t: 'join', name, cid: clientId(), ...pending }));
   sock.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (err) { return; } jamRecv(m); };
   sock.onerror = () => { if (ws === sock) jamInfo('서버에 연결하지 못했습니다. 주소와 서버 상태를 확인하세요.', true); };
   sock.onclose = () => { if (ws === sock) { const wasIn = jamMe !== null; jamDisconnected(wasIn ? '연결이 끊어졌습니다.' : ''); } };
@@ -1776,6 +1806,172 @@ back.textContent = '처음으로'; back.onclick = $('goHome').onclick;
 document.querySelector('main').prepend(back);
 // 시작 화면·로비에서는 건반 단축키를 막는다
 window.addEventListener('keydown', e => { if (!$('gate').hidden) e.stopImmediatePropagation(); }, true);
+
+// ===== 내 소리 공유 =====
+var sent = {}, sending = false, beforeSeq = null;
+function filterSounds() {                 // 순서 모드에서는 "내 소리"만 보인다
+  const sel = $('soundSel');
+  if (seqMode && beforeSeq === null) beforeSeq = sel.value;
+  sel.querySelectorAll('option, optgroup').forEach(o => { o.hidden = seqMode && o.id !== 'mineOpt' && !o.querySelector('#mineOpt'); });
+  if (seqMode) sel.value = 'mine';
+  else if (beforeSeq !== null) { sel.value = beforeSeq; beforeSeq = null; }
+  applySound(); renderPeers();
+}
+function encode(buf) {                    // 16kHz 모노 16비트, 최대 8초
+  const src = buf.getChannelData(0), step = buf.sampleRate / 16000;
+  const pcm = new Int16Array(Math.min(128000, Math.floor(src.length / step)));
+  for (let i = 0; i < pcm.length; i++) pcm[i] = Math.max(-1, Math.min(1, src[Math.floor(i * step)])) * 32767;
+  const bytes = new Uint8Array(pcm.buffer);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(bin);
+}
+async function shareSounds() {
+  if (sending || !jamMe || !peers.size) return;
+  sending = true;
+  const list = seqMode ? clips.slice(0, 32).map((c, i) => [i + 1, c.buffer, 60])
+    : $('soundSel').value === 'mine' && customBuffer ? [[0, customBuffer, customRoot]] : [];
+  for (const [slot, buf, root] of list) {
+    if (sent[slot] && sent[slot][0] === buf && sent[slot][1] === root) continue;
+    const mark = sent, data = encode(buf), n = Math.ceil(data.length / 12000);
+    for (let i = 0; i < n && jamMe; i++) {
+      jamSend({ t: 'smp', s: slot, r: root, i, n, d: data.slice(i * 12000, (i + 1) * 12000) });
+      await new Promise(r => setTimeout(r, 70));
+    }
+    mark[slot] = [buf, root];
+  }
+  sending = false;
+}
+setInterval(shareSounds, 1000);
+function recvSample(m) {
+  const p = peers.get(m.id);
+  if (!p) return;
+  p.parts = p.parts || {}; p.smp = p.smp || {};
+  if (m.i === 0) p.parts[m.s] = [];
+  const part = p.parts[m.s];
+  if (!part) return;
+  part[m.i] = m.d;
+  if (m.i !== m.n - 1) return;
+  delete p.parts[m.s];
+  try {
+    const bin = atob(part.join('')), bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    const buffer = getCtx().createBuffer(1, Math.max(1, pcm.length), 16000);
+    buffer.getChannelData(0).set(Float32Array.from(pcm, v => v / 32767));
+    p.smp[m.s] = { buffer, root: m.r };
+  } catch (e) { /* 깨진 데이터는 버린다 */ }
+}
+
+// ===== 설정: 볼륨 =====
+function totalVol() { try { const v = parseFloat(localStorage.getItem('totalVol')); if (Number.isFinite(v)) return v; } catch (e) { /* 저장소 없음 */ } return 1; }
+function slider(text, max, value, onInput) {
+  const label = document.createElement('label'), name = document.createElement('span'), input = document.createElement('input'), out = document.createElement('b');
+  label.className = 'vol'; name.textContent = text;
+  Object.assign(input, { type: 'range', min: 0, max, step: 0.01, value });
+  const show = () => { out.textContent = Math.round(input.value * 100) + '%'; };
+  input.oninput = () => { show(); onInput(parseFloat(input.value)); };
+  show(); label.append(name, input, out);
+  return label;
+}
+const settings = document.createElement('details');
+settings.innerHTML = '<summary>설정</summary><div></div><div></div>';
+var [basic, friends] = settings.querySelectorAll('div');
+basic.appendChild(slider('전체 볼륨', 1, totalVol(), v => { store.set('totalVol', v); if (outBus) outBus.gain.value = v; }));
+const myVol = $('volume').closest('label');
+myVol.querySelector('span').textContent = '내 볼륨';
+myVol.className = 'vol';
+basic.appendChild(myVol);
+document.querySelector('main').insertBefore(settings, document.querySelector('main section'));
+function friendRows() {
+  if (!friends) return;
+  peers.forEach(p => {
+    p.row = p.row || slider(`${p.name} 볼륨`, 1.5, p.mix = 1, v => { p.mix = v; if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
+    if (p.row.parentNode !== friends) friends.appendChild(p.row);
+  });
+  [...friends.children].forEach(c => { if (![...peers.values()].some(p => p.row === c)) c.remove(); });
+}
+
+// ===== 방장, 방 메트로놈, 채팅 =====
+var hostId = 0, roomPanel = null, rmState = { on: false, bpm: 90, beats: 4 }, rmTimer = null, rmNext = 0, rmCount = 0;
+function clientId() {                       // 차단 확인용 브라우저 식별값
+  let id = store.get('cid');
+  if (!id) { id = Date.now().toString(36) + Math.random().toString(36).slice(2); store.set('cid', id); }
+  return id;
+}
+roomPanel = document.createElement('div');
+roomPanel.innerHTML = `<h3>방 메트로놈</h3><div class="row"><label>BPM <input type="number" id="rmBpm" min="40" max="240" value="90"></label>
+<select id="rmBeats" aria-label="박자"><option value="2">2박</option><option value="3">3박</option><option value="4" selected>4박</option><option value="6">6박</option></select>
+<button id="rmBtn">시작</button><label><input type="checkbox" id="rmHear" checked> 소리 듣기</label><b id="rmBeat" aria-live="off"></b></div>
+<p class="sub" id="rmInfo"></p><h3>채팅</h3><div id="chatLog" aria-live="polite"></div>
+<div class="row"><input type="text" id="chatText" maxlength="200" placeholder="메시지 입력"><button id="chatBtn">보내기</button></div>`;
+$('jamBox').appendChild(roomPanel);
+function sendChat() { const text = $('chatText').value.trim(); if (text) { jamSend({ t: 'chat', text }); $('chatText').value = ''; } }
+$('chatBtn').onclick = sendChat;
+$('chatText').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) sendChat(); };
+function rmSend(on) {
+  const bpm = Math.min(240, Math.max(40, Math.round($('rmBpm').value) || 90));
+  jamSend({ t: 'metro', on, bpm, beats: +$('rmBeats').value });
+}
+$('rmBtn').onclick = () => rmSend(!rmState.on);
+$('rmBpm').onchange = $('rmBeats').onchange = () => rmSend(rmState.on);
+function rmApply(next) {
+  rmState = next; clearInterval(rmTimer); $('rmBeat').textContent = '';
+  $('rmBpm').value = rmState.bpm; $('rmBeats').value = rmState.beats;
+  if (rmState.on) {
+    const ctx = getCtx(), gap = 60 / rmState.bpm, passed = (rmState.elapsed || 0) / 1000;
+    rmCount = Math.ceil(passed / gap); rmNext = ctx.currentTime + rmCount * gap - passed + 0.02;
+    rmTimer = setInterval(() => {
+      while (rmNext < ctx.currentTime + 0.1) {
+        const n = rmCount % rmState.beats;
+        if ($('rmHear').checked && rmNext >= ctx.currentTime) {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.frequency.value = n ? 900 : 1500; g.gain.setValueAtTime(0.35, rmNext); g.gain.exponentialRampToValueAtTime(0.001, rmNext + 0.05);
+          o.connect(g).connect(outBus); o.start(rmNext); o.stop(rmNext + 0.06);
+        }
+        setTimeout(() => { if (rmState.on) $('rmBeat').textContent = `${n + 1}/${rmState.beats}`; }, Math.max(0, (rmNext - ctx.currentTime) * 1000));
+        rmNext += gap; rmCount++;
+      }
+    }, 25);
+  }
+  roomUI();
+}
+function roomUI() {
+  if (!roomPanel || !jamMe) return;
+  const amHost = hostId === jamMe;
+  ['rmBpm', 'rmBeats', 'rmBtn'].forEach(id => { $(id).disabled = !amHost; });
+  $('rmBtn').textContent = rmState.on ? '정지' : '시작';
+  $('rmInfo').textContent = amHost ? '내가 방장입니다. 메트로놈은 모두에게 적용됩니다.' : '메트로놈은 방장이 설정합니다.';
+  if (myCard && amHost) myCard.firstChild.textContent += ' 👑';
+  peers.forEach((p, id) => {
+    if (!p.card) return;
+    if (id === hostId) p.card.firstChild.textContent += ' 👑';
+    let box = p.card.querySelector('.admin');
+    if (!box) {
+      box = document.createElement('div'); box.className = 'row admin';
+      for (const [t, text] of [['kick', '내보내기'], ['ban', '차단']]) {
+        const b = document.createElement('button');
+        b.textContent = text;
+        b.onclick = () => { b.blur(); if (b.dataset.sure) jamSend({ t, id }); else { b.dataset.sure = 1; b.textContent = `${text} 확인`; setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 3000); } };
+        box.appendChild(b);
+      }
+      p.card.appendChild(box);
+    }
+    box.hidden = !amHost;
+  });
+}
+function roomMsg(m) {
+  if (m.t === 'joined') { hostId = m.host; $('chatLog').textContent = ''; setTimeout(() => rmApply(m.metro)); return false; }
+  if (m.t === 'host') { hostId = m.id; renderPeers(); }
+  else if (m.t === 'metro') rmApply(m.metro);
+  else if (m.t === 'chat') {
+    const line = document.createElement('div'), who = document.createElement('b');
+    who.textContent = m.name + ': '; line.append(who, String(m.text));
+    $('chatLog').appendChild(line); $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  } else if (m.t === 'kicked') { const sock = ws; ws = null; if (sock) sock.close(); jamDisconnected(String(m.msg)); }
+  else return false;
+  return true;
+}
+function roomReset() { clearInterval(rmTimer); rmState = { on: false, bpm: 90, beats: 4 }; hostId = 0; if (roomPanel) $('rmBeat').textContent = ''; }
 </script>
 </body>
 </html>
