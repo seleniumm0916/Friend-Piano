@@ -33,9 +33,16 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 const all = (r, o) => { for (const p of r.players.values()) send(p.ws, o); };
+// 차단 목록은 방장에게만, IP는 앞자리만 보여준다
+const sendBans = r => {
+  const host = r.players.get(r.host);
+  if (host) send(host.ws, { t: 'bans', list: [...r.bans].map(([b, x]) => ({ b, name: x.name, ip: x.ip.split(/[.:]/).find(Boolean) + (x.ip.includes('.') ? '.XXX' : ':XXX') })) });
+};
 const metroState = r => ({ ...r.metro, elapsed: Date.now() - r.since });
 
-wss.on('connection', ws => {
+wss.on('connection', (ws, req) => {
+  // Render 같은 프록시 뒤에서는 실제 접속 IP가 x-forwarded-for 맨 앞에 온다. 서버 메모리에만 둔다
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   let me = null, room = null, roomCode = '';
@@ -55,16 +62,16 @@ wss.on('connection', ws => {
       if (type === 'locked' && !pw) return fail('잠김 방은 비밀번호가 필요합니다.');
       if (rooms.size >= 100) return fail('방이 너무 많습니다. 잠시 후 다시 시도하세요.');
       do code = String(Math.floor(100000 + Math.random() * 900000)); while (rooms.has(code));
-      r = { title: clean(m.create.title, 20) || `${name}의 방`, type, pw: type === 'locked' ? pw : '', players: new Map(), bans: new Set(), host: 0, metro: { on: false, bpm: 90, beats: 4 }, since: 0 };
+      r = { title: clean(m.create.title, 20) || `${name}의 방`, type, pw: type === 'locked' ? pw : '', players: new Map(), bans: new Map(), host: 0, metro: { on: false, bpm: 90, beats: 4 }, since: 0 };
       rooms.set(code, r);
     } else if (!r) return fail('해당 코드의 방이 없습니다.');
     else if (r.type === 'locked' && r.pw !== pw) return fail('방 비밀번호가 맞지 않습니다.');
     const cid = clean(m.cid, 40);
-    if (cid && r.bans.has(cid)) return fail('이 방에서 차단되었습니다.');
+    if ([...r.bans.values()].some(b => b.ip === ip || (cid && b.cid === cid))) return fail('이 방에서 차단되었습니다.');
     if (r.players.size >= MAX_PLAYERS) return fail(`방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)`);
     if ([...r.players.values()].some(p => p.name === name)) return fail('이미 사용 중인 닉네임입니다.');
     room = r; roomCode = code; me = { id: nextId++, name };
-    r.players.set(me.id, { ws, name, cid });
+    r.players.set(me.id, { ws, name, cid, ip });
     if (!r.host) r.host = me.id;                           // 처음 들어온 사람(만든 사람)이 방장
     send(ws, { t: 'joined', host: r.host, metro: metroState(r), id: me.id, room: code, title: r.title, type: r.type, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
     relay({ t: 'peer-join', id: me.id, name });
@@ -85,9 +92,14 @@ wss.on('connection', ws => {
     } else if (m.t === 'kick' || m.t === 'ban') {
       const target = room.players.get(m.id);
       if (room.host !== me.id || m.id === me.id || !target) return;
-      if (m.t === 'ban' && target.cid) room.bans.add(target.cid);
+      if (m.t === 'ban') {
+        room.bans.set(nextId++, { name: target.name, ip: target.ip, cid: target.cid });
+        sendBans(room);
+      }
       send(target.ws, { t: 'kicked', msg: m.t === 'ban' ? '방장이 차단했습니다.' : '방장이 내보냈습니다.' });
       target.ws.close();
+    } else if (m.t === 'unban') {
+      if (room.host === me.id && room.bans.delete(m.b)) sendBans(room);
     } else if (m.t === 'metro') {
       if (room.host !== me.id) return;
       const bpm = Math.round(Number(m.bpm)), beats = Number(m.beats);
@@ -113,7 +125,7 @@ wss.on('connection', ws => {
     room.players.delete(me.id);
     relay({ t: 'leave', id: me.id });
     if (!room.players.size) rooms.delete(roomCode);        // 빈 방은 정리
-    else if (room.host === me.id) { room.host = room.players.keys().next().value; all(room, { t: 'host', id: room.host }); }
+    else if (room.host === me.id) { room.host = room.players.keys().next().value; all(room, { t: 'host', id: room.host }); sendBans(room); }
   });
   ws.on('error', () => {});
 });

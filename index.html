@@ -1961,7 +1961,8 @@ function roomUI() {
 }
 function roomMsg(m) {
   if (m.t === 'joined') { hostId = m.host; $('chatLog').textContent = ''; setTimeout(() => rmApply(m.metro)); return false; }
-  if (m.t === 'host') { hostId = m.id; renderPeers(); }
+  if (m.t === 'bans') showBans(m.list);
+  else if (m.t === 'host') { hostId = m.id; renderPeers(); }
   else if (m.t === 'metro') rmApply(m.metro);
   else if (m.t === 'chat') {
     const line = document.createElement('div'), who = document.createElement('b');
@@ -1971,7 +1972,22 @@ function roomMsg(m) {
   else return false;
   return true;
 }
-function roomReset() { clearInterval(rmTimer); rmState = { on: false, bpm: 90, beats: 4 }; hostId = 0; if (roomPanel) $('rmBeat').textContent = ''; }
+function roomReset() { showBans([]); clearInterval(rmTimer); rmState = { on: false, bpm: 90, beats: 4 }; hostId = 0; if (roomPanel) $('rmBeat').textContent = ''; }
+const banBox = document.createElement('div');
+settings.appendChild(banBox);
+function showBans(list) {                  // 방장만 받는 차단 목록
+  banBox.textContent = '';
+  if (!list.length) return;
+  const title = document.createElement('h3');
+  title.textContent = '차단 목록';
+  banBox.appendChild(title);
+  for (const x of list) {
+    const row = document.createElement('div'), text = document.createElement('span'), b = document.createElement('button');
+    row.className = 'row'; text.textContent = `${x.name} (IP ${x.ip})`; b.textContent = '차단 해제';
+    b.onclick = () => jamSend({ t: 'unban', b: x.b });
+    row.append(text, b); banBox.appendChild(row);
+  }
+}
 </script>
 </body>
 </html>
