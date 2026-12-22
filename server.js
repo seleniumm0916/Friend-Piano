@@ -38,6 +38,7 @@ const sendBans = r => {
   const host = r.players.get(r.host);
   if (host) send(host.ws, { t: 'bans', list: [...r.bans].map(([b, x]) => ({ b, name: x.name, ip: x.ip.split(/[.:]/).find(Boolean) + (x.ip.includes('.') ? '.XXX' : ':XXX') })) });
 };
+const songState = r => all(r, { t: 'song', id: r.song || '', ready: [...r.players.values()].filter(p => p.ready).length, total: r.players.size });
 const metroState = r => ({ ...r.metro, elapsed: Date.now() - r.since });
 
 wss.on('connection', (ws, req) => {
@@ -89,6 +90,7 @@ wss.on('connection', (ws, req) => {
       r.host = me.id; r.old = null; all(r, { t: 'host', id: me.id });
     }
     if (r.host === me.id) sendBans(r);
+    songState(r);
   }
 
   ws.on('message', raw => {
@@ -103,6 +105,22 @@ wss.on('connection', (ws, req) => {
     if (m.t === 'chat') {
       const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
       if (text && now - lastChat >= 500) { lastChat = now; all(room, { t: 'chat', name: me.name, text }); }
+    } else if (m.t === 'pick') {
+      if (room.host !== me.id) return;
+      room.song = ['', 'star', 'ode', 'mary'].includes(m.id) ? m.id : '';
+      for (const p of room.players.values()) p.ready = false;
+      songState(room);
+    } else if (m.t === 'suggest') {
+      if (['star', 'ode', 'mary'].includes(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
+    } else if (m.t === 'ready') {
+      const self = room.players.get(me.id);
+      self.ready = !!m.on && !!room.song; self.part = [0, 1, 2].includes(m.part) ? m.part : 0;
+      songState(room);
+      if (room.song && [...room.players.values()].every(p => p.ready)) {
+        all(room, { t: 'play', id: room.song });
+        for (const p of room.players.values()) p.ready = false;
+        songState(room);
+      }
     } else if (m.t === 'count') {
       if (room.host === me.id) all(room, { t: 'count' });
     } else if (m.t === 'react') {
@@ -134,7 +152,7 @@ wss.on('connection', (ws, req) => {
       const midi = Number.isInteger(m.m) ? m.m : -1;
       const clip = Number.isInteger(m.c) ? m.c : undefined;
       if (!k || midi < 0 || midi > 127 || (clip !== undefined && (clip < 0 || clip > 31))) return;
-      relay({ t: 'note', id: me.id, k, m: midi, c: clip, p: !!m.p, v: Math.min(1, Math.max(0, Number(m.v ?? 0.7) || 0)), i: clean(m.i, 12) });
+      relay({ t: 'note', id: me.id, k, m: midi, c: clip, p: !!m.p, rv: +m.rv || 0, len: +m.len || 0, rel: +m.rel || 0, loop: !!m.loop, v: Math.min(1, Math.max(0, Number(m.v ?? 0.7) || 0)), i: clean(m.i, 12) });
     } else if (m.t === 'smp') {                            // 녹음한 소리 조각 전달
       const ok = [m.s, m.r, m.i, m.n].every(Number.isInteger) && m.s >= 0 && m.s <= 32 && m.r >= 0 && m.r <= 127 && m.n <= 32 && m.i >= 0 && m.i < m.n;
       if (ok && typeof m.d === 'string' && m.d.length <= 12000) relay({ t: 'smp', id: me.id, s: m.s, r: m.r, i: m.i, n: m.n, d: m.d });
