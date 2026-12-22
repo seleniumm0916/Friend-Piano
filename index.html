@@ -106,6 +106,22 @@
 #chatText { flex: 1; }
 #rmBpm { width: 5em; }
 .row.admin[hidden] { display: none; }
+#gear { position: fixed; top: 12px; right: 12px; z-index: 60; }
+#setDlg { width: min(520px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+#setDlg::backdrop { background: rgb(27 42 58 / .45); }
+
+#piano, #piano * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+#scrollBtns { display: none; }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+  body { padding: 56px 8px 32px; }
+  section, details { padding: 10px; }
+  input, select, #gate input, #gate select { font-size: 16px; max-width: 100%; }
+  button, select, .filebtn { min-height: 44px; }
+  #piano { min-width: 1100px; height: 200px; }
+  #scrollBtns { display: flex; gap: 8px; margin-bottom: 8px; }
+  #scrollBtns button { flex: 1; }
+  .vol { flex-wrap: wrap; }
+}
 </style>
 </head>
 <body>
@@ -800,10 +816,10 @@ function noteOn(midi) {
     const t = now + len;
     gain.gain.setValueAtTime(1, t);
     gain.gain.linearRampToValueAtTime(0, t + rel);
-    src.stop(t + rel + 0.02);
   }
   src.connect(gain).connect(masterGain);
   src.start();
+  if (len < MAX_LEN) src.stop(now + len + rel + 0.02);   // stop 예약은 start 뒤에만 가능
   activeVoices[midi] = { src, gain };
   src.onended = () => {
     if (activeVoices[midi] && activeVoices[midi].src === src) {
@@ -873,10 +889,10 @@ function makeVoice(ctx, dest, snap, midi, when, clip) {
     lenEnd = when + snap.len;
     g.gain.setValueAtTime(1, lenEnd);
     g.gain.linearRampToValueAtTime(0, lenEnd + snap.rel);
-    src.stop(lenEnd + snap.rel + 0.02);
   }
   src.connect(g).connect(dest);
   src.start(when);
+  if (lenEnd < Infinity) src.stop(lenEnd + snap.rel + 0.02);
   return { src, g, when, lenEnd, oneShot: !!clip };
 }
 function endVoice(v, at, rel) {
@@ -1645,6 +1661,7 @@ function jamDisconnected(msg) {
   renderPeers();
   if (msg) jamInfo(msg);
   roomReset();
+  if (!unloading) saveSession(null);
   if (mode === 'together') showView('lobby');
 }
 function jamConnect() {
@@ -1760,7 +1777,7 @@ async function loadRooms() {
     box.textContent = list.length ? '' : '열린 방이 없습니다. 방을 만들어 보세요.';
     for (const r of list) {
       const b = document.createElement('button'), a = document.createElement('span'), c = document.createElement('span');
-      a.textContent = `${r.type === 'locked' ? '🔒 ' : ''}${r.title}`; c.textContent = `${r.n}/${r.max}명`;
+      a.textContent = `${r.type === 'locked' ? '🔒 ' : ''}${r.title}${r.host ? ` (방장: ${r.host})` : ''}`; c.textContent = `${r.n}/${r.max}명`;
       b.append(a, c);
       b.onclick = () => {
         $('code').value = r.code;
@@ -1781,6 +1798,7 @@ function enter(msg) {
   jamConnect();
 }
 function showRoom(m) {
+  saveSession({ name: $('jamName').value, code: m.room, pw: (pending && pending.pw) || '' });
   showView('none'); $('jamBox').classList.add('in'); $('jamBox').open = true;
   const label = { public: '공개방', locked: '잠김 방', private: '비공개방' }[m.type] || '';
   $('roomHead').textContent = `${m.title} (${label}), 참가 코드 ${m.room}`;
@@ -1988,6 +2006,40 @@ function showBans(list) {                  // 방장만 받는 차단 목록
     row.append(text, b); banBox.appendChild(row);
   }
 }
+
+// ===== 새로고침해도 방 유지 =====
+var unloading = false;
+function saveSession(data) {              // 이 탭에만 저장되고 탭을 닫으면 사라진다
+  try { if (data) sessionStorage.setItem('room', JSON.stringify(data)); else sessionStorage.removeItem('room'); } catch (e) { /* 저장 불가 */ }
+}
+window.addEventListener('beforeunload', e => { if (jamMe) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('pagehide', () => { unloading = true; });
+window.addEventListener('pageshow', () => { unloading = false; });
+['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => { if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume(); }, true));
+// ===== 설정 창 =====
+const dlg = document.createElement('dialog'), gear = document.createElement('button'), shut = document.createElement('button'), h = document.createElement('h3');
+dlg.id = 'setDlg'; gear.id = 'gear'; gear.textContent = '⚙ 설정'; h.textContent = '설정'; shut.textContent = '닫기';
+dlg.append(h, ...[...settings.children].slice(1), shut);
+settings.remove();
+document.body.append(gear, dlg);
+gear.onclick = () => { gear.blur(); dlg.showModal(); };
+shut.onclick = () => dlg.close();
+dlg.onclick = e => { if (e.target === dlg) { const r = dlg.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close(); } };
+try {
+  const last = JSON.parse(sessionStorage.getItem('room'));
+  if (last) { mode = 'together'; back.hidden = true; showView('lobby'); $('nick').value = last.name; $('lobbyMsg').textContent = '방에 다시 들어가는 중…'; enter({ code: last.code, pw: last.pw }); }
+} catch (e) { /* 저장된 방 없음 */ }
+
+// ===== 모바일: 건반 좌우 이동 (건반을 밀면 연주가 되므로 버튼으로 옮긴다) =====
+const scrollBtns = document.createElement('div');
+scrollBtns.id = 'scrollBtns';
+for (const [text, dir] of [['◀ 낮은 음', -1], ['높은 음 ▶', 1]]) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.onclick = () => $('pianoWrap').scrollBy({ left: dir * $('pianoWrap').clientWidth * 0.7, behavior: 'smooth' });
+  scrollBtns.appendChild(b);
+}
+$('pianoWrap').before(scrollBtns);
 </script>
 </body>
 </html>
