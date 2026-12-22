@@ -135,6 +135,16 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 #toasts[hidden] { display: none; }
 #chatLog > div, #toasts > div { align-self: flex-start; max-width: 85%; background: #fff; border: 1px solid var(--line); border-radius: 16px 16px 16px 4px; padding: 7px 12px; overflow-wrap: anywhere; }
 #chatLog > div.me, #toasts > div.me { align-self: flex-end; background: var(--key-on); border-radius: 16px 16px 4px 16px; }
+
+.card { border: 1px solid var(--c); border-left-width: 6px; border-radius: 10px; background: #fff; padding: 10px; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.foot .vol { flex: 1; margin: 0; min-width: 200px; }
+.foot .vol span { width: auto; }
+.foot .admin { margin-left: auto; }
+.react, .count { position: fixed; z-index: 70; pointer-events: none; font-weight: 700; }
+.react { bottom: 90px; font-size: 1.8rem; animation: up 2s ease-out forwards; }
+.count { top: 40%; left: 0; right: 0; text-align: center; font-size: 6rem; color: var(--wave); }
+@keyframes up { to { transform: translateY(-45vh); opacity: 0; } }
 </style>
 </head>
 <body>
@@ -244,7 +254,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
         </select>
       </label>
       <label class="check"><input type="checkbox" id="seqCut" checked> 새 소리가 나면 이전 소리 끊기</label>
-      <label class="check"><input type="checkbox" id="seqPitch"> 건반 음높이 따라가기</label>
+      <label class="check"><input type="checkbox" id="seqPitch" checked> 건반 음높이 따라가기</label>
     </div>
     <p class="sub">아무 건반이나 연달아 치면 조각이 순서대로 나옵니다. 마지막으로 친 뒤 리셋 시간이 지나면 첫 조각으로 돌아갑니다(슬라이더 끝까지 올리면 리셋 안 함).</p>
   </section>
@@ -1170,7 +1180,7 @@ function updateTakeUI() {
       li.appendChild(b);
     };
     mk('▶ 재생', () => playTakes([tk]));
-    mk('게임', () => startGame(tk));
+    mk('게임', () => startGame(tk)); mk('대결', () => sendBattle(tk));
     mk('▲', () => moveTake(i, -1), i === 0);
     mk('▼', () => moveTake(i, 1), i === takes.length - 1);
     mk('WAV', () => exportTake(tk, 'wav'));
@@ -1290,7 +1300,7 @@ const gameTime = () => performance.now() / 1000 - game.t0;
 function startGame(tk) {
   stopPlayback();
   const notes = tk.events.filter(e => e.type === 'on').map(e => ({ t: e.t, midi: e.midi, hit: false, miss: false }));
-  Object.assign(game, { active: true, notes, t0: performance.now() / 1000 + 2, endT: Math.max(...notes.map(n => n.t)),
+  Object.assign(game, { battle: false, active: true, notes, t0: performance.now() / 1000 + 2, endT: Math.max(...notes.map(n => n.t)),
                         score: 0, combo: 0, maxCombo: 0, counts: { perfect: 0, good: 0, miss: 0 }, msg: null });
   $('gameSec').hidden = false;
   $('gameInfo').textContent = `${tk.name} · ${notes.length}음`;
@@ -1348,6 +1358,7 @@ function endGame(done) {
   game.active = false; cancelAnimationFrame(game.raf);
   if (!done) { $('gameResult').textContent = '게임을 멈췄습니다.'; return; }
   const c = game.counts, acc = Math.round((c.perfect + c.good) / game.notes.length * 100);
+  if (game.battle) jamSend({ t: 'score', score: Math.round(game.score), acc });
   const grade = acc >= 95 ? 'S' : acc >= 85 ? 'A' : acc >= 70 ? 'B' : 'C';
   $('gameResult').textContent = `등급 ${grade} · 점수 ${Math.round(game.score)} · 정확도 ${acc}% · PERFECT ${c.perfect} / GOOD ${c.good} / MISS ${c.miss} · 최대 콤보 ${game.maxCombo}`;
 }
@@ -1922,7 +1933,7 @@ function friendRows() {
   if (!friends) return;
   peers.forEach(p => {
     p.row = p.row || slider(`${p.name} 볼륨`, 1.5, p.mix = 1, v => { p.mix = v; if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
-    if (p.row.parentNode !== friends) friends.appendChild(p.row);
+    
   });
   [...friends.children].forEach(c => { if (![...peers.values()].some(p => p.row === c)) c.remove(); });
 }
@@ -1962,7 +1973,7 @@ function rmApply(next) {
         if ($('rmHear').checked && rmNext >= ctx.currentTime) {
           const o = ctx.createOscillator(), g = ctx.createGain();
           o.frequency.value = n ? 900 : 1500; g.gain.setValueAtTime(0.35, rmNext); g.gain.exponentialRampToValueAtTime(0.001, rmNext + 0.05);
-          o.connect(g).connect(outBus); o.start(rmNext); o.stop(rmNext + 0.06);
+          o.connect(g).connect(clickOut(ctx)); o.start(rmNext); o.stop(rmNext + 0.06);
         }
         setTimeout(() => { if (rmState.on) $('rmBeat').textContent = `${n + 1}/${rmState.beats}`; }, Math.max(0, (rmNext - ctx.currentTime) * 1000));
         rmNext += gap; rmCount++;
@@ -1975,12 +1986,16 @@ function roomUI() {
   if (!roomPanel || !jamMe) return;
   const amHost = hostId === jamMe;
   ['rmBpm', 'rmBeats', 'rmBtn'].forEach(id => { $(id).disabled = !amHost; });
+  countBtn.disabled = !amHost;
   $('rmBtn').textContent = rmState.on ? '정지' : '시작';
   $('rmInfo').textContent = amHost ? '내가 방장입니다. 메트로놈은 모두에게 적용됩니다.' : '메트로놈은 방장이 설정합니다.';
   if (myCard && amHost) myCard.firstChild.textContent += ' 👑';
   peers.forEach((p, id) => {
     if (!p.card) return;
     if (id === hostId) p.card.firstChild.textContent += ' 👑';
+    let foot = p.card.querySelector('.foot');
+    if (!foot) { foot = document.createElement('div'); foot.className = 'foot'; p.card.appendChild(foot); }
+    if (p.row && p.row.parentNode !== foot) foot.prepend(p.row);
     let box = p.card.querySelector('.admin');
     if (!box) {
       box = document.createElement('div'); box.className = 'row admin';
@@ -1990,12 +2005,14 @@ function roomUI() {
         b.onclick = () => { b.blur(); if (b.dataset.sure) jamSend({ t, id }); else { b.dataset.sure = 1; b.textContent = `${text} 확인`; setTimeout(() => { delete b.dataset.sure; b.textContent = text; }, 3000); } };
         box.appendChild(b);
       }
-      p.card.appendChild(box);
+      foot.appendChild(box);
     }
     box.hidden = !amHost;
   });
 }
 function roomMsg(m) {
+  if (fxMsg(m)) return true;
+  if (m.t === 'joined') { roomCodeNow = m.room; }
   if (m.t === 'joined') { hostId = m.host; $('chatLog').textContent = ''; setTimeout(() => rmApply(m.metro)); return false; }
   if (m.t === 'bans') showBans(m.list);
   else if (m.t === 'host') { hostId = m.id; renderPeers(); }
@@ -2089,6 +2106,65 @@ function mineLabel() {
   opt.disabled = !has;
   opt.textContent = !has ? '내 소리 (아직 없음)' : seqMode ? `내 소리 (조각 ${clips.length}개)` : '내 소리';
   if (seqMode) $('soundSel').value = 'mine';
+}
+
+// ===== 합주 녹음, 초대 링크, 카운트다운, 반응, 리듬게임 대결 =====
+const extra = document.createElement('div');
+extra.className = 'row';
+function addBtn(text, onClick) { const b = document.createElement('button'); b.textContent = text; b.onclick = () => { b.blur(); onClick(b); }; extra.appendChild(b); return b; }
+let jamRec = null, roomCodeNow = '';
+addBtn('⏺ 합주 녹음', b => {
+  if (jamRec) { jamRec.stop(); return; }
+  if (!window.MediaRecorder) return jamInfo('이 브라우저는 녹음을 지원하지 않습니다.', true);
+  const ctx = getCtx(), dest = ctx.createMediaStreamDestination(), rec = new MediaRecorder(dest.stream), chunks = [];
+  outBus.connect(dest);
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = () => {
+    outBus.disconnect(dest); jamRec = null; b.textContent = '⏺ 합주 녹음';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(chunks, { type: rec.mimeType }));
+    a.download = `합주.${rec.mimeType.includes('mp4') ? 'm4a' : 'webm'}`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+  rec.start(); jamRec = rec; b.textContent = '⏹ 녹음 끝내고 저장';
+});
+addBtn('🔗 초대 링크 복사', async () => {
+  const link = `${location.href.split(/[?#]/)[0]}?room=${roomCodeNow}`;
+  try { await navigator.clipboard.writeText(link); jamInfo('초대 링크를 복사했습니다.'); } catch (e) { jamInfo(link); }
+});
+const countBtn = addBtn('3·2·1 시작', () => jamSend({ t: 'count' }));
+for (const e of ['👏', '🔥', '😂', '❤️']) addBtn(e, () => jamSend({ t: 'react', e }));
+$('jamBox').insertBefore(extra, $('jamInfo'));
+function pop(text, cls) { const d = document.createElement('div'); d.className = cls; d.textContent = text; if (cls === 'react') d.style.left = 20 + Math.random() * 60 + '%'; document.body.appendChild(d); setTimeout(() => d.remove(), cls === 'react' ? 2000 : 900); }
+function sendBattle(tk) {
+  if (!jamMe) return setStatus('방에 들어가면 친구와 대결할 수 있습니다.', true);
+  const notes = tk.events.filter(e => e.type === 'on').slice(0, 600).map(e => [Math.round(e.t * 100) / 100, e.midi]);
+  if (notes.length) jamSend({ t: 'battle', notes });
+}
+function fxMsg(m) {
+  if (m.t === 'react') pop(`${m.e} ${m.name}`, 'react');
+  else if (m.t === 'count') {
+    ['3', '2', '1', '시작!'].forEach((n, i) => setTimeout(() => { if (jamMe) pop(n, 'count'); }, i * 1000));
+    if (hostId === jamMe) setTimeout(() => { if (jamMe) rmSend(true); }, 3000);
+  } else if (m.t === 'battle') {
+    startGame({ name: `${m.name}님의 대결 곡`, events: m.notes.map(([t, midi]) => ({ type: 'on', t, midi })) });
+    game.battle = true;
+  } else return false;
+  return true;
+}
+const invite = new URLSearchParams(location.search).get('room');
+if (/^\d{6}$/.test(invite || '')) {
+  history.replaceState(null, '', location.pathname);
+  if (!pending) {
+    mode = 'together'; back.hidden = true; showView('lobby'); $('code').value = invite;
+    if ($('nick').value) enter({ code: invite, pw: '' }); else { $('lobbyMsg').textContent = '닉네임을 입력하고 참가를 누르세요.'; $('nick').focus(); }
+  }
+}
+var clickBus = null;
+function clickOut(ctx) {          // 방 메트로놈은 녹음되는 길(outBus)을 거치지 않고 스피커로만. 전체 볼륨은 따라간다
+  if (!clickBus) { clickBus = ctx.createGain(); clickBus.connect(ctx.destination); }
+  clickBus.gain.value = totalVol();
+  return clickBus;
 }
 </script>
 </body>

@@ -46,7 +46,7 @@ wss.on('connection', (ws, req) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   let me = null, room = null, roomCode = '';
-  let lastChat = 0;
+  let lastChat = 0, lastFx = 0;
   let tokens = 60, last = Date.now();                      // 초당 60개까지만 처리(도배 방지)
   setTimeout(() => { if (!me) ws.close(); }, 10000);       // 10초 안에 입장 안 하면 끊음
 
@@ -103,6 +103,15 @@ wss.on('connection', (ws, req) => {
     if (m.t === 'chat') {
       const text = String(m.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
       if (text && now - lastChat >= 500) { lastChat = now; all(room, { t: 'chat', name: me.name, text }); }
+    } else if (m.t === 'count') {
+      if (room.host === me.id) all(room, { t: 'count' });
+    } else if (m.t === 'react') {
+      if (['👏', '🔥', '😂', '❤️'].includes(m.e) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'react', e: m.e, name: me.name }); }
+    } else if (m.t === 'battle') {                          // 리듬게임 악보 [[시각, 음], …]
+      if (Array.isArray(m.notes) && m.notes.length && m.notes.length <= 600 && m.notes.every(n => Array.isArray(n) && n[0] >= 0 && n[0] <= 600 && Number.isInteger(n[1]) && n[1] >= 0 && n[1] <= 127))
+        all(room, { t: 'battle', name: me.name, notes: m.notes.map(n => [+n[0], n[1]]) });
+    } else if (m.t === 'score') {
+      if (Number.isInteger(m.score) && Number.isInteger(m.acc)) all(room, { t: 'chat', name: '🏆 ' + me.name, text: `${m.score}점, 정확도 ${m.acc}%` });
     } else if (m.t === 'kick' || m.t === 'ban') {
       const target = room.players.get(m.id);
       if (room.host !== me.id || m.id === me.id || !target) return;
