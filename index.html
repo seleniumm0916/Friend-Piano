@@ -54,7 +54,7 @@
     display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; font-size: .78rem; color: var(--sub);
   }
   .black {
-    position: absolute; top: 0; height: 62%; width: 3.6%; transform: translateX(-50%);
+    position: absolute; top: 0; height: 62%; width: 1.9%; transform: translateX(-50%);
     background: var(--key-b); border-radius: 0 0 4px 4px; z-index: 2;
     display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; font-size: .7rem; color: #9fb0c0;
   }
@@ -151,8 +151,26 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 #vkb kbd:empty { visibility: hidden; }
 #vkb kbd.soon { background: #ffe9a8; }
 #vkb kbd.now { background: var(--wave); color: #fff; }
-.mini .black { width: .8%; }
-#piano { min-width: 1100px; }
+.mini .black { width: 2%; }
+#piano { min-width: 960px; }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { #piano { min-width: 1800px; } #gear { position: absolute; } }
+#guide { margin-bottom: 12px; }
+#vkb { touch-action: none; user-select: none; -webkit-user-select: none; margin-top: 6px; }
+#vkb .kb, #vkb .violin { display: block; }
+#vkb .kb { max-width: 640px; background: #2b2b2e; border-radius: 10px; padding: 6px; }
+#vkb .kb div { display: flex; gap: 3px; margin: 3px 0; }
+#vkb .kb kbd { flex: 1; min-width: 0; width: auto; max-width: none; overflow: hidden; padding: 7px 0; text-align: center; font-size: .72rem; white-space: nowrap; background: #151517; color: #eee; border: 1px solid #555; border-radius: 4px; }
+#vkb .drum { position: relative; max-width: 560px; aspect-ratio: 16 / 9; background: #eef1f4; border-radius: 12px; }
+#vkb .drum kbd { position: absolute; width: var(--d); aspect-ratio: 1; max-width: none; padding: 0; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 50%; background: #fff; border: 5px solid #b23a48; font-weight: 700; line-height: 1.1; cursor: pointer; }
+#vkb .drum kbd.cym { background: #e8c55a; border: 2px solid #a8862c; }
+#vkb .drum small { font-size: .6rem; font-weight: 400; }
+#vkb .violin { max-width: 560px; background: #8a4b23; border-radius: 12px; padding: 8px; }
+#vkb .violin div { display: flex; align-items: center; gap: 4px; background: linear-gradient(#ddd, #ddd) center / 100% 2px no-repeat; margin: 4px 0; }
+#vkb .violin b { width: 2em; color: #fff; }
+#vkb .violin kbd { flex: 1; width: auto; max-width: none; min-height: 34px; padding: 6px 0; border-radius: 17px; background: #2a1a10; color: #fff; border: 1px solid #c99; cursor: pointer; }
+#vkb kbd.soon, #vkb .kb kbd.soon, #vkb .drum kbd.soon, #vkb .violin kbd.soon { background: #ffe9a8; color: #222; }
+#vkb kbd.now, #vkb .kb kbd.now, #vkb .drum kbd.now, #vkb .violin kbd.now { background: var(--wave); color: #fff; }
+#vkb kbd.hit { filter: brightness(1.6); box-shadow: 0 0 10px 3px var(--wave); }
 </style>
 </head>
 <body>
@@ -822,6 +840,7 @@ function setKeyUI(midi, on) {
   const el = document.querySelector(`[data-midi="${midi}"]`);
   if (el) el.classList.toggle('on', on);
   if (typeof lit === 'function') lit(myCard, midi, on);
+  if (typeof hitVisual === 'function') hitVisual(midi, on);
 }
 
 function noteOn(midi) {
@@ -2198,14 +2217,9 @@ songBox.innerHTML = `<h3>합주곡</h3><div class="row"><select id="songSel" ari
 <button id="pickBtn"></button><select id="partSel" aria-label="파트">${PARTS.map((p, i) => `<option value="${i}">${p[0]}</option>`).join('')}</select><button id="readyBtn">준비</button></div>
 <p class="sub" id="songInfo"></p><div id="suggests" class="row"></div><div id="guide" hidden><b id="guideText"></b><div id="vkb"></div></div>`;
 $('jamBox').insertBefore(songBox, $('jamPlayers'));
-['23 567 90', 'QWERTYUIOP', 'SD GHJ L;', 'ZXCVBNM,./'].forEach(row => {
-  const line = document.createElement('div');
-  for (const ch of row) { const k = document.createElement('kbd'); k.textContent = ch.trim(); if (ch !== ' ') k.dataset.k = ch; line.appendChild(k); }
-  $('vkb').appendChild(line);
-});
 let curSong = '', amReady = false, guideTimer = null;
 const keyName = midi => midiToLabel[midi] || '';
-function stopGuide() { clearInterval(guideTimer); $('guide').hidden = true; }
+function stopGuide() { clearInterval(guideTimer); guiding = false; drawVisual(); }
 function playSong(id) {
   const song = SONGS[id], part = +$('partSel').value, inst = PARTS[part][1];
   stopGuide();
@@ -2214,12 +2228,12 @@ function playSong(id) {
   let beat = 0;
   const seq = (part === 2 ? beatDrum(song.bars) : notes(song[inst])).map(([midi, len]) => { const n = { midi, at: beat * 60 / song.bpm }; beat += len; return n; });
   const t0 = performance.now() / 1000 + 3, end = beat * 60 / song.bpm;
-  $('guide').hidden = false;
+  guiding = true; drawVisual();
   guideTimer = setInterval(() => {
     const now = performance.now() / 1000 - t0;
     let i = -1; while (i + 1 < seq.length && seq[i + 1].at <= now) i++;
     const cur = now >= 0 ? seq[i] : null, next = seq[i + 1];
-    $('vkb').querySelectorAll('[data-k]').forEach(k => { k.className = cur && keyName(cur.midi) === k.dataset.k ? 'now' : next && keyName(next.midi) === k.dataset.k ? 'soon' : ''; });
+    $('vkb').querySelectorAll('[data-k]').forEach(k => { const isNow = !!cur && keyName(cur.midi) === k.dataset.k; k.classList.toggle('now', isNow); k.classList.toggle('soon', !isNow && !!next && keyName(next.midi) === k.dataset.k); });
     $('guideText').textContent = now < 0 ? `${Math.ceil(-now)}초 뒤 시작` : `${PARTS[part][0]}: ${seq.slice(i, i + 8).map(n => keyName(n.midi)).join(' ')}`;
     if (now > end + 1) stopGuide();
   }, 40);
@@ -2240,6 +2254,67 @@ function songMsg(m) {
   else return false;
   return true;
 }
+
+// ===== 악기별 그림: 드럼 / 바이올린 / 컴퓨터 키보드 =====
+var guiding = false;
+$('pianoWrap').before($('guide'));
+function cap(label, letter, cls) {             // letter가 있으면 누를 수 있고 가이드가 색칠하는 키
+  const k = document.createElement('kbd');
+  k.textContent = label; if (cls) k.className = cls;
+  if (letter) k.dataset.k = letter;
+  return k;
+}
+function drawVisual() {
+  const box = $('vkb'), inst = seqMode ? '' : $('soundSel').value;
+  $('guide').hidden = !(guiding || inst === 'drums' || inst === 'violin');
+  if (!guiding) $('guideText').textContent = inst === 'drums' ? '드럼: 그림의 글자를 누르세요' : '바이올린: 줄 위의 글자를 누르세요';
+  box.textContent = '';
+  const root = document.createElement('div');
+  box.appendChild(root);
+  if (inst === 'drums') {                      // [글자, 이름, x%, y%, 지름%, 심벌?]
+    root.className = 'drum';
+    for (const [ch, name, x, y, d, cym] of [['V', '열린 햇', 9, 28, 14, 1], ['C', '하이햇', 10, 58, 15, 1], ['M', '크래시', 25, 17, 18, 1], ['J', '라이드', 80, 20, 20, 1], ['H', '카우벨', 52, 9, 9, 1],
+      ['N', '높은 탐', 40, 33, 14], ['G', '중간 탐', 58, 33, 14], ['B', '낮은 탐', 79, 63, 18], ['X', '스네어', 28, 60, 17], ['Z', '킥', 52, 72, 25], ['S', '림샷', 14, 86, 10], ['D', '클랩', 93, 45, 10]]) {
+      const k = cap(ch, ch, cym ? 'cym' : ''), t = document.createElement('small');
+      t.textContent = name; k.appendChild(t);
+      k.style.cssText = `left:${x}%;top:${y}%;--d:${d}%`;
+      root.appendChild(k);
+    }
+  } else if (inst === 'violin') {              // 위에서부터 E A D G 줄, 왼쪽이 개방현
+    root.className = 'violin';
+    for (const [name, open] of [['E', 76], ['A', 69], ['D', 62], ['G', 55]]) {
+      const line = document.createElement('div'), b = document.createElement('b');
+      b.textContent = name; line.appendChild(b);
+      for (let i = 0; i < 7; i++) { const ch = midiToLabel[open + i]; line.appendChild(cap(ch || '·', ch)); }
+      root.appendChild(line);
+    }
+  } else {                                     // 실제 자판 배열. 'a:2'는 너비 2칸
+    root.className = 'kb';
+    for (const row of ['` 1 2 3 4 5 6 7 8 9 0 - = ←:2', 'Tab:1.5 Q W E R T Y U I O P [ ] \\:1.5', 'Caps:1.8 A S D F G H J K L ; \' Enter:2.2', 'Shift:2.3 Z X C V B N M , . / Shift:2.7', 'Ctrl:1.5 Alt:1.5 Space:7 Alt:1.5 Ctrl:1.5']) {
+      const line = document.createElement('div');
+      for (const item of row.split(' ')) {
+        const [label, w] = item.split(':'), k = cap(label, label.length === 1 ? label : '');
+        if (w) k.style.flex = w;
+        line.appendChild(k);
+      }
+      root.appendChild(line);
+    }
+  }
+}
+function hitVisual(midi, on) { const ch = midiToLabel[midi]; document.querySelectorAll('#vkb [data-k]').forEach(k => { if (k.dataset.k === ch) k.classList.toggle('hit', on); }); }
+const midiOf = ch => +Object.keys(midiToLabel).reverse().find(m => midiToLabel[m] === ch);
+let touched = new Map();
+$('vkb').addEventListener('pointerdown', e => {
+  const k = e.target.closest('[data-k]');
+  if (!k) return;
+  e.preventDefault(); getCtx();
+  const m = midiOf(k.dataset.k);
+  touched.set(e.pointerId, m); noteOn(m);
+});
+['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, e => { if (touched.has(e.pointerId)) { noteOff(touched.get(e.pointerId)); touched.delete(e.pointerId); } }));
+$('soundSel').addEventListener('change', drawVisual);
+$('modeSel').addEventListener('change', drawVisual);
+drawVisual();
 </script>
 </body>
 </html>
