@@ -14,14 +14,7 @@ const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
 
 const server = http.createServer((req, res) => {          // 호스팅 서비스의 상태 확인용
-  const o = req.headers.origin;
-  const cors = o && (!ALLOWED.length || ALLOWED.includes(o)) ? { 'Access-Control-Allow-Origin': o } : {};
-  if (req.url === '/rooms') {                             // 방 목록: 비공개방과 비밀번호는 내보내지 않는다
-    const list = [...rooms].filter(([, r]) => r.type !== 'private').map(([code, r]) => ({ code, title: r.title, type: r.type, n: r.players.size, max: MAX_PLAYERS }));
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...cors });
-    return res.end(JSON.stringify(list));
-  }
-  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', ...cors });
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('piano jam server ok');
 });
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });   // 메시지 1KB 초과는 거부
@@ -42,24 +35,17 @@ wss.on('connection', ws => {
   const relay = o => { for (const [id, p] of room.players) if (id !== me.id) send(p.ws, o); };
 
   function join(m) {
-    const name = clean(m.name, 12), pw = clean(m.pw, 32);
+    const code = clean(m.room, 16), name = clean(m.name, 12), pw = clean(m.pw, 32);
     const fail = msg => { send(ws, { t: 'error', msg }); ws.close(); };
-    if (!name) return fail('닉네임(1~12자)을 입력하세요.');
-    let code = clean(m.code, 6), r = rooms.get(code);
-    if (m.create) {
-      const type = ['public', 'locked', 'private'].includes(m.create.type) ? m.create.type : 'public';
-      if (type === 'locked' && !pw) return fail('잠김 방은 비밀번호가 필요합니다.');
-      if (rooms.size >= 100) return fail('방이 너무 많습니다. 잠시 후 다시 시도하세요.');
-      do code = String(Math.floor(100000 + Math.random() * 900000)); while (rooms.has(code));
-      r = { title: clean(m.create.title, 20) || `${name}의 방`, type, pw: type === 'locked' ? pw : '', players: new Map() };
-      rooms.set(code, r);
-    } else if (!r) return fail('해당 코드의 방이 없습니다.');
-    else if (r.type === 'locked' && r.pw !== pw) return fail('방 비밀번호가 맞지 않습니다.');
+    if (!/^[\w가-힣-]{2,16}$/.test(code) || !name) return fail('방 코드(2~16자)와 닉네임(1~12자)을 확인하세요.');
+    let r = rooms.get(code);
+    if (!r) { r = { pw, players: new Map() }; rooms.set(code, r); }          // 처음 만든 사람이 방 비밀번호를 정함
+    else if (r.pw !== pw) return fail('방 비밀번호가 맞지 않습니다.');
     if (r.players.size >= MAX_PLAYERS) return fail(`방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)`);
     if ([...r.players.values()].some(p => p.name === name)) return fail('이미 사용 중인 닉네임입니다.');
     room = r; roomCode = code; me = { id: nextId++, name };
     r.players.set(me.id, { ws, name });
-    send(ws, { t: 'joined', id: me.id, room: code, title: r.title, type: r.type, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
+    send(ws, { t: 'joined', id: me.id, room: code, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
     relay({ t: 'peer-join', id: me.id, name });
   }
 
