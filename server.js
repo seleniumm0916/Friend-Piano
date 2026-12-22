@@ -68,6 +68,15 @@ wss.on('connection', (ws, req) => {
     else if (r.type === 'locked' && r.pw !== pw) return fail('방 비밀번호가 맞지 않습니다.');
     const cid = clean(m.cid, 40);
     if ([...r.bans.values()].some(b => b.ip === ip || (cid && b.cid === cid))) return fail('이 방에서 차단되었습니다.');
+    if (m.rejoin && cid) {                                 // 새로고침: 아직 안 끊긴 내 이전 접속을 정리
+      for (const [id, p] of r.players) {
+        if (p.cid !== cid || p.name !== name) continue;
+        r.players.delete(id);
+        for (const q of r.players.values()) send(q.ws, { t: 'leave', id });
+        if (r.host === id) { r.host = 0; r.old = { cid, until: Date.now() + 30000 }; }
+        p.ws.terminate();
+      }
+    }
     if (r.players.size >= MAX_PLAYERS) return fail(`방이 가득 찼습니다. (최대 ${MAX_PLAYERS}명)`);
     if ([...r.players.values()].some(p => p.name === name)) return fail('이미 사용 중인 닉네임입니다.');
     clearTimeout(r.timer);                                  // 새로고침으로 돌아온 경우 방 삭제 취소
