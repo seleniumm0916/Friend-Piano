@@ -122,6 +122,19 @@
   #scrollBtns button { flex: 1; }
   .vol { flex-wrap: wrap; }
 }
+
+#chatOpen { display: none; position: fixed; left: 12px; bottom: 12px; z-index: 40; box-shadow: 0 2px 10px rgb(27 42 58 / .25); }
+body:has(#jamBox.in) #chatOpen { display: block; }
+#chatWin, #toasts { position: fixed; left: 12px; bottom: 68px; z-index: 40; width: min(340px, calc(100vw - 24px)); }
+#chatWin { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; box-shadow: 0 8px 28px rgb(27 42 58 / .3); }
+#chatWin[hidden] { display: none; }
+#chatWin .row { flex-wrap: nowrap; }
+#chatWin #chatText { min-width: 0; font: inherit; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 18px; }
+#chatWin #chatLog { height: min(260px, 40vh); border: 0; background: none; display: flex; flex-direction: column; gap: 6px; }
+#toasts { display: flex; flex-direction: column; pointer-events: none; gap: 6px; }
+#toasts[hidden] { display: none; }
+#chatLog > div, #toasts > div { align-self: flex-start; max-width: 85%; background: #fff; border: 1px solid var(--line); border-radius: 16px 16px 16px 4px; padding: 7px 12px; overflow-wrap: anywhere; }
+#chatLog > div.me, #toasts > div.me { align-self: flex-end; background: var(--key-on); border-radius: 16px 16px 4px 16px; }
 </style>
 </head>
 <body>
@@ -1406,6 +1419,7 @@ function renderChips() {
 }
 function clipsChanged() { seqIdx = 0; saveClips(); renderClips(); }
 function renderClips() {
+  if (typeof mineLabel === 'function') setTimeout(mineLabel);
   const ol = $('clipList');
   ol.textContent = '';
   clips.forEach((c, i) => {
@@ -1557,7 +1571,7 @@ function jamNote(type, midi, clip) {
 
 // --- 다른 사람의 연주를 내 스피커로 재생 ---
 const instLabel = v => {
-  if (v === 'seq') return '순서 모드';
+  if (v === 'seq') return '내 소리 (순서 모드)';
   if (!v) return '대기 중';
   const o = $('soundSel').querySelector(`option[value="${CSS.escape(v)}"]`);
   return o ? o.textContent : '피아노';
@@ -1644,7 +1658,10 @@ function jamRecv(m) {
     renderPeers();
   } else if (m.t === 'peer-join') { peers.set(m.id, newPeer(String(m.name))); jamInfo(`${m.name}님이 들어왔습니다.`); renderPeers(); }
   else if (m.t === 'leave') { const p = peers.get(m.id); if (p) jamInfo(`${p.name}님이 나갔습니다.`); removePeer(m.id); }
-  else if (m.t === 'error') jamInfo(String(m.msg), true);
+  else if (m.t === 'error') {          // 거절되면 연결이 닫히길 기다리지 않고 바로 정리 → 곧장 다시 시도 가능
+    const sock = ws; ws = null; if (sock) sock.close();
+    jamDisconnected(String(m.msg));
+  }
   else if (m.t === 'smp') recvSample(m);
   else if (m.t === 'note') {
     const p = peers.get(m.id);
@@ -1831,6 +1848,7 @@ function filterSounds() {                 // 순서 모드에서는 "내 소리"
   const sel = $('soundSel');
   if (seqMode && beforeSeq === null) beforeSeq = sel.value;
   sel.querySelectorAll('option, optgroup').forEach(o => { o.hidden = seqMode && o.id !== 'mineOpt' && !o.querySelector('#mineOpt'); });
+  mineLabel();
   if (seqMode) sel.value = 'mine';
   else if (beforeSeq !== null) { sel.value = beforeSeq; beforeSeq = null; }
   applySound(); renderPeers();
@@ -2027,7 +2045,7 @@ shut.onclick = () => dlg.close();
 dlg.onclick = e => { if (e.target === dlg) { const r = dlg.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close(); } };
 try {
   const last = JSON.parse(sessionStorage.getItem('room'));
-  if (last) { mode = 'together'; back.hidden = true; showView('lobby'); $('nick').value = last.name; $('lobbyMsg').textContent = '방에 다시 들어가는 중…'; enter({ code: last.code, pw: last.pw }); }
+  if (last) { mode = 'together'; back.hidden = true; showView('lobby'); $('nick').value = last.name; $('lobbyMsg').textContent = '방에 다시 들어가는 중…'; enter({ code: last.code, pw: last.pw, rejoin: true }); }
 } catch (e) { /* 저장된 방 없음 */ }
 
 // ===== 모바일: 건반 좌우 이동 (건반을 밀면 연주가 되므로 버튼으로 옮긴다) =====
@@ -2040,6 +2058,38 @@ for (const [text, dir] of [['◀ 낮은 음', -1], ['높은 음 ▶', 1]]) {
   scrollBtns.appendChild(b);
 }
 $('pianoWrap').before(scrollBtns);
+
+// ===== 채팅: 왼쪽 아래 버튼과 말풍선 창 =====
+const chatOpen = document.createElement('button'), chatWin = document.createElement('div'), toasts = document.createElement('div');
+chatOpen.id = 'chatOpen'; chatOpen.textContent = '💬 채팅'; chatWin.id = 'chatWin'; chatWin.hidden = true; toasts.id = 'toasts';
+const chatRow = $('chatText').parentNode;
+[...roomPanel.querySelectorAll('h3')].find(h => h.textContent === '채팅').remove();
+chatWin.append($('chatLog'), chatRow);
+document.body.append(toasts, chatWin, chatOpen);
+function setChat(open) {
+  chatWin.hidden = !open; toasts.hidden = open;
+  if (open) { toasts.textContent = ''; chatOpen.textContent = '💬 채팅 닫기'; $('chatLog').scrollTop = $('chatLog').scrollHeight; $('chatText').focus(); }
+  else { chatOpen.textContent = '💬 채팅'; $('chatText').blur(); }
+}
+chatOpen.onclick = () => { chatOpen.blur(); setChat(chatWin.hidden); };
+window.addEventListener('keydown', e => {     // 채팅을 치는 동안에는 Shift(페달)도 피아노로 가지 않게
+  if (e.target === $('chatText')) { e.stopImmediatePropagation(); if (e.key === 'Escape') setChat(false); else if (e.key === 'Enter' && !e.isComposing) sendChat(); }
+}, true);
+new MutationObserver(list => {
+  for (const r of list) for (const line of r.addedNodes) {
+    if (line.firstChild && line.firstChild.textContent === $('jamName').value.trim() + ': ') line.classList.add('me');
+    if (chatWin.hidden && jamMe) { const t = line.cloneNode(true); toasts.appendChild(t); setTimeout(() => t.remove(), 6000); while (toasts.children.length > 4) toasts.firstChild.remove(); }
+  }
+}).observe($('chatLog'), { childList: true });
+new MutationObserver(() => { if (!$('jamBox').classList.contains('in')) { setChat(false); toasts.textContent = ''; } })
+  .observe($('jamBox'), { attributes: true, attributeFilter: ['class'] });
+// 순서 모드의 "내 소리"는 저장된 소리 조각을 뜻하므로, 조각이 있으면 있다고 표시한다
+function mineLabel() {
+  const opt = $('mineOpt'), has = seqMode ? clips.length > 0 : !!recordedBuffer;
+  opt.disabled = !has;
+  opt.textContent = !has ? '내 소리 (아직 없음)' : seqMode ? `내 소리 (조각 ${clips.length}개)` : '내 소리';
+  if (seqMode) $('soundSel').value = 'mine';
+}
 </script>
 </body>
 </html>
