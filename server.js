@@ -107,11 +107,11 @@ wss.on('connection', (ws, req) => {
       if (text && now - lastChat >= 500) { lastChat = now; all(room, { t: 'chat', name: me.name, text }); }
     } else if (m.t === 'pick') {
       if (room.host !== me.id) return;
-      room.song = ['', 'star', 'ode', 'mary'].includes(m.id) ? m.id : '';
+      room.song = /^[a-z]{0,12}$/.test(m.id) ? m.id : '';
       for (const p of room.players.values()) p.ready = false;
       songState(room);
     } else if (m.t === 'suggest') {
-      if (['star', 'ode', 'mary'].includes(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
+      if (/^[a-z]{1,12}$/.test(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
     } else if (m.t === 'ready') {
       const self = room.players.get(me.id);
       self.ready = !!m.on && !!room.song; self.part = [0, 1, 2].includes(m.part) ? m.part : 0;
