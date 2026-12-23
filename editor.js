@@ -86,6 +86,42 @@
     return [...at].sort((a, b) => a[0] - b[0]).map(([s, m]) => [m, s, grid]);
   }
 
+  // 원곡에서 이 음들이 얼마나 크게 들렸는지: 음의 기본음과 배음 세기를 직접 잰다
+  function heardLevel(list, pcm, speed) {
+    let sum = 0, cnt = 0;
+    for (const n of list) {
+      const a = Math.floor(n.t / speed * 22050) + 600, N = Math.min(4096, Math.floor(n.d / speed * 22050)); let e = 0;
+      if (N < 1024 || a + N > pcm.length) continue;
+      for (let h = 1; h <= 4; h++) {
+        const f = 440 * 2 ** ((n.m - 69) / 12) * h; if (f > 9000) break;
+        const w = 2 * Math.cos(2 * Math.PI * f / 22050); let x = 0, y = 0;
+        for (let i = 0; i < N; i++) { const z = pcm[a + i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)) + w * x - y; y = x; x = z; }
+        e += (x * x + y * y - w * x * y) * 16 / (N * N) / 2;
+      }
+      sum += e; cnt++;
+    }
+    return cnt ? Math.sqrt(sum / cnt) : 0;
+  }
+  // 소리가 나는 동안의 평균 크기(쉬는 구간은 뺀다)
+  function activeRms(x) {
+    const w = 2205, e = []; for (let i = 0; i + w <= x.length; i += w) { let t = 0; for (let j = 0; j < w; j++) t += x[i + j] ** 2; e.push(t / w); }
+    const top = Math.max(0, ...e), on = e.filter(v => v > top * 0.01); return on.length ? Math.sqrt(on.reduce((a, b) => a + b, 0) / on.length) : 0;
+  }
+  // 이 사이트의 악기로 연주했을 때 크기를 재서, 원곡과 같은 균형이 되는 볼륨을 파트마다 정한다 (멜로디 = 100%)
+  async function autoVolumes(tracks, bpm, level) {
+    tracks.forEach(t => sfLoad(t.inst));
+    for (let i = 0; i < 30 && tracks.some(t => SF[t.inst] && !(sfBank[t.inst] && sfBank[t.inst].size > 8)); i++) await new Promise(r => setTimeout(r, 200));   // 실제 악기 음원을 받을 때까지 잠깐 기다린다
+    const gain = [];
+    for (const t of tracks) {
+      const from = Math.min(...t.notes.map(n => n[1])), sec = 60 / bpm, len = Math.min(30, (Math.max(...t.notes.map(n => n[1] + n[2])) - from) * sec + 0.5);
+      const off = new OfflineAudioContext(1, Math.ceil(len * 22050), 22050);
+      for (const n of t.notes) { const at = (n[1] - from) * sec; if (at < len - 0.1) sound(t, n[0], at, n[2] * sec, off.destination, off); }
+      const mine = activeRms((await off.startRendering()).getChannelData(0));
+      gain.push(level[t.name] && mine ? level[t.name] / mine : 0);
+    }
+    const base = gain[0] || Math.max(...gain);
+    tracks.forEach((t, i) => { t.vol = !i ? 1 : !gain[i] || !base ? 0.8 : Math.round(clamp(gain[i] / base, 0.35, 1.6) * 20) / 20; });
+  }
   function chordArp(all, low) {
     if (!all.length) return [];
     // 반주: 두 박마다 가장 잘 맞는 코드를 찾아 펼친다
@@ -168,7 +204,7 @@
     const seen = new Map();
     for (const n of notes) {
       const s = Math.max(0, Math.round((tempo.beat(n.start) - zero) / grid) * grid), l = Math.max(grid, Math.round(n.len * tempo.bpm / 60 / grid) * grid), key = n.midi + '@' + s;
-      if (!seen.has(key) || seen.get(key).amp < n.amp) seen.set(key, { m: n.midi, s, l, amp: n.amp });
+      if (!seen.has(key) || seen.get(key).amp < n.amp) seen.set(key, { m: n.midi, s, l, amp: n.amp, t: n.start, d: n.len });
     }
     const all = [...seen.values()].sort((a, b) => a.s - b.s), groups = new Map();
     for (const n of all) { if (!groups.has(n.s)) groups.set(n.s, []); groups.get(n.s).push(n); }
@@ -200,7 +236,8 @@
       { inst: 'bass', name: '베이스', notes: mono(fit(raw(bass), 72)) },
       { inst: 'drums', name: '드럼', notes: pcm ? drumTrack(pcm, tempo, zero, 0.5, speed) : [] },
     ].filter((t, i) => t.notes.length > (i ? 3 : 0));
-    return { bpm: clamp(Math.round(tempo.bpm), 40, 220), tracks };
+    const lv = l => pcm ? heardLevel(l, pcm, speed) : 0, h = lv(harm);
+    return { bpm: clamp(Math.round(tempo.bpm), 40, 220), tracks, level: { 멜로디: lv(keep), 화음: h, 반주: h * 0.8, 베이스: lv(bass) } };
   }
 
   // ───────────── MIDI 읽기 ─────────────
@@ -216,7 +253,7 @@
     for (let no = 0; p + 8 <= d.byteLength; no++) {
       const id = d.getUint32(p), end = Math.min(d.byteLength, p + 8 + d.getUint32(p + 4)); p += 8;
       if (id === 0x4D54726B) {
-        const open = {}, prog = {}; let t = 0, st = 0;
+        const open = {}, prog = {}, cc = {}; let t = 0, st = 0;
         while (p < end) {
           t += vlq();
           if (d.getUint8(p) & 128) st = d.getUint8(p++);
@@ -225,13 +262,15 @@
           else {
             const cmd = st >> 4, ch = st & 15, a = d.getUint8(p++), b = cmd === 12 || cmd === 13 ? 0 : d.getUint8(p++), k = ch * 128 + a;
             if (cmd === 12) prog[ch] = a;
+            if (cmd === 11 && a === 7) cc[ch] = b;
             const close = () => {
-              const [s, pr] = open[k]; delete open[k];
+              const [s, pr, force] = open[k]; delete open[k];
               const key = `${no}/${ch}/${pr}`;
-              if (!parts.has(key)) parts.set(key, { ch, prog: pr, notes: [] });
+              if (!parts.has(key)) parts.set(key, { ch, prog: pr, notes: [], force: 0 });
+              parts.get(key).force += force;
               parts.get(key).notes.push([a, s / div, Math.max(0.125, (t - s) / div)]);
             };
-            if (cmd === 9 && b) { if (k in open) close(); open[k] = [t, prog[ch] || 0]; }
+            if (cmd === 9 && b) { if (k in open) close(); open[k] = [t, prog[ch] || 0, b / 127 * (cc[ch] ?? 100) / 100]; }
             else if ((cmd === 8 || cmd === 9) && k in open) close();
           }
         }
@@ -242,11 +281,12 @@
     if (!total) throw new Error('이 MIDI에는 음이 없습니다.');
     const avg = l => l.notes.reduce((s, n) => s + n[0], 0) / l.notes.length;
     const pick = list.sort((a, b) => b.notes.length - a.notes.length).slice(0, MAX_TRACKS).sort((a, b) => (a.ch === 9) - (b.ch === 9) || avg(b) - avg(a));
+    const loud = x => x.force / x.notes.length, top = Math.max(...pick.map(loud)), volOf = x => Math.round(clamp(loud(x) / (top || 1), 0.2, 1) * 20) / 20;   // 가장 센 파트가 100%
     const snapTo = n => [n[0], Math.round(n[1] * 8) / 8, Math.max(0.125, Math.round(n[2] * 8) / 8)];
     return { bpm: clamp(Math.round(tempo || 120), 40, 220), total, tracks: pick.map(x => {
-      if (x.ch === 9) return { inst: 'drums', name: '드럼', notes: x.notes.filter(n => DRUM[n[0]]).map(n => snapTo([DRUM[n[0]], n[1], 0.25])) };
+      if (x.ch === 9) return { inst: 'drums', name: '드럼', vol: volOf(x), notes: x.notes.filter(n => DRUM[n[0]]).map(n => snapTo([DRUM[n[0]], n[1], 0.25])) };
       const inst = GM.filter(g => g[0] <= x.prog).pop()[1];
-      return { inst, name: `파트 ${pick.indexOf(x) + 1}`, notes: fit(x.notes.map(snapTo)) };
+      return { inst, name: `파트 ${pick.indexOf(x) + 1}`, vol: volOf(x), notes: fit(x.notes.map(snapTo)) };
     }).filter(x => x.notes.length) };
   }
 
@@ -289,6 +329,11 @@
   #edTabs button { border:0; border-bottom:4px solid var(--c); border-radius:6px 6px 0 0; padding:7px 14px; }
   #edTabs button[aria-selected=true] { background:var(--c); color:#fff; font-weight:700; }
   #edTabs button.off { opacity:.5; text-decoration:line-through; }
+  #edMix { display:flex; flex-wrap:wrap; gap:4px 14px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  #edMix label { flex-direction:row; align-items:center; gap:6px; font-size:.84rem; color:var(--ink); }
+  #edMix i { width:9px; height:9px; border-radius:50%; background:var(--c); }
+  #edMix input { padding:0; width:96px; accent-color:var(--c); }
+  #edMix b { width:3em; }
   #edRoll { flex:1; min-height:160px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:#141c2b; overscroll-behavior:contain; }
   #edCv { position:sticky; left:0; top:0; width:auto; height:auto; margin:0; border:0; border-radius:0; background:none; display:block; }
   #edMsg { min-height:1.5em; margin:0; font-size:.9rem; color:var(--ink); }
@@ -359,6 +404,7 @@
         <button type="button" id="edUndo">↶ 되돌리기</button>
       </div>
       <div id="edTabs" role="tablist"></div>
+      <div id="edMix" aria-label="파트별 볼륨"></div>
       <div class="edTrack"><label>이름 <input type="text" id="edTName" maxlength="12" style="width:110px"></label><label>악기 <select id="edInst"></select></label>
         <button type="button" id="edMute"></button><button type="button" id="edDown">옥타브 －</button><button type="button" id="edUp">옥타브 ＋</button><button type="button" id="edTDel">파트 삭제</button></div>
       <div id="edRoll"><canvas id="edCv"></canvas><div id="edSpace"></div></div>
@@ -375,14 +421,14 @@
   ed.addEventListener('change', e => { if (e.target.tagName === 'SELECT') e.target.blur(); });
 
   // ───────────── 편집 중인 곡 ─────────────
-  const blank = () => ({ id: '', name: '', bpm: 100, tracks: [{ inst: 'piano', name: '멜로디', notes: [], mute: false }] });
+  const blank = () => ({ id: '', name: '', bpm: 100, tracks: [{ inst: 'piano', name: '멜로디', notes: [], mute: false, vol: 1 }] });
   let S = blank(), cur = 0, sel = null, cursor = 0, zoom = 44, tool = 'draw', lastLen = 1, undo = [], dirty = false;
   const ROW = 15, KEYS = 52, RULER = 22, track = () => S.tracks[cur], isDrum = () => track().inst === 'drums';
   const rows = () => isDrum() ? [48, 59] : [LO, HI], endOf = () => Math.max(0, ...S.tracks.flatMap(t => t.notes.map(n => n[1] + n[2])));
   const copy = o => JSON.parse(JSON.stringify(o));
   function mark() { undo.push(JSON.stringify(S.tracks)); if (undo.length > 60) undo.shift(); dirty = true; }
   function load(song, keepDirty) {
-    stop(); S = { id: song.id || '', name: song.name || '', bpm: song.bpm, tracks: song.tracks.slice(0, MAX_TRACKS).map(t => ({ inst: t.inst, name: t.name, notes: copy(t.notes), mute: false })) };
+    stop(); S = { id: song.id || '', name: song.name || '', bpm: song.bpm, tracks: song.tracks.slice(0, MAX_TRACKS).map(t => ({ inst: t.inst, name: t.name, notes: copy(t.notes), mute: false, vol: t.vol ?? 1 })) };
     cur = 0; sel = null; cursor = 0; undo = []; dirty = !!keepDirty;
     q('edName').value = S.name; q('edBpm').value = S.bpm; ui(); center();
   }
@@ -400,15 +446,28 @@
     if (S.tracks.length < MAX_TRACKS) {
       const b = document.createElement('button');
       b.type = 'button'; b.textContent = '＋ 파트'; b.style.setProperty('--c', 'transparent');
-      b.onclick = () => { mark(); S.tracks.push({ inst: 'piano', name: `파트 ${S.tracks.length + 1}`, notes: [], mute: false }); cur = S.tracks.length - 1; sel = null; ui(); center(); };
+      b.onclick = () => { stop(); mark(); S.tracks.push({ inst: 'piano', name: `파트 ${S.tracks.length + 1}`, notes: [], mute: false, vol: 1 }); cur = S.tracks.length - 1; sel = null; ui(); center(); };
       bar.appendChild(b);
     }
+    mixer();
     q('edTName').value = track().name; q('edInst').value = track().inst; q('edMute').textContent = track().mute ? '🔇 소리 켜기' : '🔊 소리 끄기';
     q('edTDel').disabled = S.tracks.length < 2; q('edUp').disabled = q('edDown').disabled = isDrum();
     ed.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === tool));
     cv.style.touchAction = tool === 'pan' ? 'auto' : 'none'; cv.style.cursor = tool === 'pan' ? 'grab' : tool === 'erase' ? 'not-allowed' : 'crosshair';
     if (!ed.hidden) useSound();
     draw();
+  }
+  function mixer() {                                    // 파트별 볼륨. 듣는 중에도 바로 바뀐다
+    const box = q('edMix'); box.textContent = '볼륨';
+    S.tracks.forEach((t, i) => {
+      const l = document.createElement('label'), dot = document.createElement('i'), x = document.createElement('input'), b = document.createElement('b');
+      l.style.setProperty('--c', colorOf(i)); Object.assign(x, { type: 'range', min: 0, max: 2, step: 0.05, value: t.vol }); x.setAttribute('aria-label', `${t.name} 볼륨`);
+      const show = () => { b.textContent = Math.round(t.vol * 100) + '%'; }; show();
+      let moved = false;
+      x.oninput = () => { if (!moved) { mark(); moved = true; } t.vol = +x.value; show(); if (play && play.gains[i]) play.gains[i].gain.value = t.vol; };
+      x.onchange = () => { moved = false; x.blur(); };
+      l.append(dot, t.name, x, b); box.append(l);
+    });
   }
   function useSound() {                                 // 아래 건반도 지금 파트의 악기 소리로
     const s = $('soundSel'); if (s.disabled || s.value === track().inst) return;
@@ -498,7 +557,7 @@
   ['pointerup', 'pointercancel'].forEach(t => cv.addEventListener(t, () => { act = null; }));
   cv.addEventListener('dblclick', e => { if (tool === 'draw' && spot(e).y > RULER) { const n = noteAt(spot(e)); if (n) remove(n); } });
   cv.addEventListener('contextmenu', e => { e.preventDefault(); const n = noteAt(spot(e)); if (n) remove(n); });
-  function doUndo() { if (rec || !undo.length) return; S.tracks = JSON.parse(undo.pop()); cur = Math.min(cur, S.tracks.length - 1); sel = null; ui(); }
+  function doUndo() { if (rec || !undo.length) return; stop(); S.tracks = JSON.parse(undo.pop()); cur = Math.min(cur, S.tracks.length - 1); sel = null; ui(); }
   window.addEventListener('keydown', e => {
     if (ed.hidden || e.target.closest?.('input,select,textarea')) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) { e.preventDefault(); remove(sel); }
@@ -508,8 +567,8 @@
 
   // ───────────── 듣기 ─────────────
   let play = null, rec = null;
-  function sound(t, midi, when, len, dest) {
-    const ctx = getCtx(), snap = { root: 60, len: MAX_LEN, rel: 0.15, loop: false };
+  function sound(t, midi, when, len, dest, ctx = getCtx()) {
+    const snap = { root: 60, len: MAX_LEN, rel: 0.15, loop: false };
     if (t.inst === 'drums') return makeVoice(ctx, dest, snap, midi, when, kitBufs('drums')[KEY_MAP[midi % 12]]);
     const hit = sfNear(t.inst, midi);
     if (hit) { snap.root = hit[0]; snap.buffer = hit[1]; }
@@ -521,13 +580,13 @@
     stop();
     const ctx = getCtx(), bus = ctx.createGain(); bus.gain.value = 0.6; bus.connect(masterGain);
     S.tracks.forEach(t => sfLoad(t.inst));
-    play = { from, t0: ctx.currentTime + 0.12, done: from, click: Math.ceil(from), bus };
+    play = { from, t0: ctx.currentTime + 0.12, done: from, click: Math.ceil(from), bus, gains: S.tracks.map(t => { const k = ctx.createGain(); k.gain.value = t.vol; k.connect(bus); return k; }) };
     play.timer = setInterval(feed, 40); feed();
     q('edPlay').textContent = '■ 멈춤'; loopDraw();
   }
   function feed() {
     const until = beatNow() + 0.25 * S.bpm / 60, at = b => play.t0 + (b - play.from) * 60 / S.bpm;
-    for (const t of S.tracks) if (!t.mute) for (const n of t.notes) if (n[1] >= play.done && n[1] < until) sound(t, n[0], at(n[1]), n[2] * 60 / S.bpm, play.bus);
+    S.tracks.forEach((t, i) => { if (!t.mute) for (const n of t.notes) if (n[1] >= play.done && n[1] < until) sound(t, n[0], at(n[1]), n[2] * 60 / S.bpm, play.gains[i] || play.bus); });
     if (rec) for (; play.click < until; play.click++) {
       const ctx = getCtx(), o = ctx.createOscillator(), k = ctx.createGain(), w = at(play.click);
       o.frequency.value = play.click % 4 ? 900 : 1500; k.gain.setValueAtTime(0.3, w); k.gain.exponentialRampToValueAtTime(0.001, w + 0.05);
@@ -586,7 +645,7 @@
   q('edMute').onclick = () => { track().mute = !track().mute; ui(); };
   const octave = k => { const l = track().notes; if (l.some(n => n[0] + k < LO || n[0] + k > HI)) return say('건반 범위를 벗어나는 음이 있어 옮길 수 없습니다.', true); mark(); l.forEach(n => { n[0] += k; }); ui(); center(); };
   q('edUp').onclick = () => octave(12); q('edDown').onclick = () => octave(-12);
-  q('edTDel').onclick = () => { if (rec) stop(); mark(); S.tracks.splice(cur, 1); cur = Math.max(0, cur - 1); sel = null; ui(); center(); };
+  q('edTDel').onclick = () => { stop(); mark(); S.tracks.splice(cur, 1); cur = Math.max(0, cur - 1); sel = null; ui(); center(); };
   q('edBpm').onchange = () => { const b = beatNowSafe(); S.bpm = clamp(Math.round(+q('edBpm').value) || 100, 40, 220); q('edBpm').value = S.bpm; dirty = true; if (play && !rec) start(b); };
   const beatNowSafe = () => play ? Math.max(0, beatNow()) : cursor;
   q('edName').oninput = () => { S.name = tidy(q('edName').value); dirty = true; };
@@ -606,7 +665,7 @@
   const solo = id => { $('soloSong').value = id; $('soloSong').dispatchEvent(new Event('change')); };
   function save() {
     stop();
-    const parts = S.tracks.filter(t => t.notes.length).map(t => ({ inst: t.inst, name: t.name, notes: t.notes.map(n => n.slice()).sort((a, b) => a[1] - b[1] || a[0] - b[0]) }));
+    const parts = S.tracks.filter(t => t.notes.length).map(t => ({ inst: t.inst, name: t.name, vol: t.vol, notes: t.notes.map(n => n.slice()).sort((a, b) => a[1] - b[1] || a[0] - b[0]) }));
     if (!parts.length) { say('노트를 먼저 넣어 주세요.', true); return false; }
     const lead = Math.floor(Math.min(...parts.flatMap(p => p.notes.map(n => n[1]))) / 4) * 4;   // 앞의 빈 마디는 뺀다
     if (lead) { parts.forEach(p => p.notes.forEach(n => { n[1] -= lead; })); }
@@ -626,7 +685,7 @@
         if (!okToReplace()) return;
         const song = SONGS[idOf(r)];
         load({ id: idOf(r), name: nameOf(r), bpm: song.bpm, tracks: song.parts.map(p => {
-          let t = 0; return { inst: p.inst, name: p.name || ROLE[p.role] || '파트', notes: p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]) };
+          let t = 0; return { inst: p.inst, name: p.name || ROLE[p.role] || '파트', vol: p.vol, notes: p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]) };
         }) });
         say(`"${nameOf(r)}"을 불러왔습니다.`);
       };
@@ -654,7 +713,7 @@
   function setBusy(on) { busy = on; ['edGo', 'edAudio', 'edMidi', 'edNew'].forEach(id => { q(id).disabled = on; }); q('edProg').hidden = !on; q('edProg').value = 0; if (!on) q('edLive').hidden = true; }
   let aiLoad = null;
   const loadAI = () => aiLoad = aiLoad || new Promise((ok, no) => {
-    const s = document.createElement('script'); s.src = 'ai-model.js?v=20261224c'; s.onload = ok;
+    const s = document.createElement('script'); s.src = 'ai-model.js?v=20261224d'; s.onload = ok;
     s.onerror = () => { aiLoad = null; s.remove(); no(new Error('ai-model.js를 불러오지 못했습니다. index.html과 같은 폴더에 올렸는지 확인하세요.')); };
     document.head.appendChild(s);
   });
@@ -678,7 +737,7 @@
   function separate(left, right) {
     return new Promise((ok, no) => {
       let idle = 0; const watch = () => { clearTimeout(idle); idle = setTimeout(() => end(no, new Error('이 컴퓨터에서는 너무 오래 걸립니다')), 90000); };   // 90초 동안 진행이 없으면 일반 분석으로
-      const w = new Worker('ai-separate.js?v=20261224c'), end = (f, x) => { clearTimeout(idle); w.terminate(); f(x); };   // 끝나면 메모리를 돌려준다
+      const w = new Worker('ai-separate.js?v=20261224d'), end = (f, x) => { clearTimeout(idle); w.terminate(); f(x); };   // 끝나면 메모리를 돌려준다
       w.onerror = () => end(no, new Error('ai-separate.js를 실행하지 못했습니다'));
       watch();
       w.onmessage = ({ data: m }) => {
@@ -707,7 +766,12 @@
       say(`${names[k]}를 받아 적는 중… (${i + 1}/${jobs.length})`);
       got[k] = await PitchAI.transcribe(y, p => { q('edProg').value = (i + p) / jobs.length; });
     }
-    return arrangeStems({ ...got, drums: rms(st.drums) > all * 0.04 ? st.drums : null, voiced }, +q('edGrid').value, speed);
+    // 반주 쪽 소리는 여러 파트가 나눠 내므로 크기도 나눈다
+    const lv = Object.fromEntries(Object.entries(st).map(([k, x]) => [k, activeRms(x)])), o = lv.other;
+    const level = voiced ? { 멜로디: lv.vocals, 화음: o * 0.8, 반주: o * 0.6 } : { 멜로디: o * 0.8, 화음: o * 0.5, 반주: o * 0.4 };
+    const res = arrangeStems({ ...got, drums: rms(st.drums) > all * 0.04 ? st.drums : null, voiced }, +q('edGrid').value, speed);
+    if (res) res.level = { ...level, 베이스: lv.bass, 드럼: lv.drums };
+    return res;
   }
   async function analyze(data, name, speed = 1) {
     say('AI를 준비하는 중… (처음 한 번만 조금 걸립니다)');
@@ -723,8 +787,10 @@
       r = arrange(notes, pcm, +q('edGrid').value, speed);
     }
     if (!r || !r.tracks.length) throw new Error('음을 찾지 못했습니다. 악기 소리가 또렷한 곡으로 해 보세요.');
+    say('원곡에 맞춰 파트별 볼륨을 정하는 중…');
+    try { await autoVolumes(r.tracks, r.bpm, r.level || {}); } catch (e) { r.tracks.forEach((t, i) => { t.vol = i ? 0.8 : 1; }); }
     load({ name: tidy(name).slice(0, 24), bpm: r.bpm, tracks: r.tracks }, true);
-    if (save()) say(`"${S.name}"을 추가했습니다. ${r.tracks.map(t => t.name).join(', ')} 파트로 나눴어요. ▶ 듣기로 확인하고 틀린 노트를 고친 뒤 저장하세요.${note}`);
+    if (save()) say(`"${S.name}"을 추가했습니다. ${r.tracks.map(t => t.name).join(', ')} 파트로 나누고 볼륨도 원곡에 맞췄어요. ▶ 듣기로 확인하고 틀린 노트를 고친 뒤 저장하세요.${note}`);
   }
   async function job(fn) {
     if (busy || !okToReplace()) return;
@@ -861,5 +927,5 @@
   }
   openBtn.onclick = () => { openBtn.blur(); open(); }; q('edClose').onclick = close;
   load(blank());
-  window.MusicEditor = { arrange, arrangeStems, readMidi, parseUrl, open, close };
+  window.MusicEditor = { arrange, arrangeStems, autoVolumes, activeRms, readMidi, parseUrl, open, close };
 })();

@@ -455,7 +455,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </details>
 </main>
 
-<script src="songs.js?v=20261224c"></script>
+<script src="songs.js?v=20261224d"></script>
 <script>
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
@@ -2218,12 +2218,7 @@ settings.innerHTML = '<summary>설정</summary><div></div><div></div>';
 var [basic, friends] = settings.querySelectorAll('div');
 const totalRow = slider('전체 볼륨', 2, totalVol(), v => { if (!savedVol) store.set('totalVol', v); if (outBus) outBus.gain.value = v; });
 basic.appendChild(totalRow);
-var savedVol = null, drumOrig = null;      // 합주 중에 바뀐 볼륨(자동·수동)은 저장하지 않고, 끝나면 savedVol로 되돌린다
-function drumLevel(v) {
-  const bufs = kitBufs('drums');
-  drumOrig = drumOrig || bufs.map(x => x.getChannelData(0).slice());
-  bufs.forEach((x, i) => { x.getChannelData(0).set(drumOrig[i].map(y => y * v)); });
-}
+var savedVol = null;      // 합주 중에 바뀐 볼륨(자동·수동)은 저장하지 않고, 끝나면 savedVol로 되돌린다
 function applyVolume(total, own, friend) {
   const sliders = [totalRow.querySelector('input'), $('volume')];
   sliders[0].value = total; sliders[1].value = own;
@@ -2233,14 +2228,13 @@ function applyVolume(total, own, friend) {
   showMyVol();
   peers.forEach(p => { const v = friend.get(p) ?? 1; p.mix = v; if (p.row) { p.row.querySelector('input').value = v; p.row.querySelector('b').textContent = Math.round(v * 100) + '%'; } if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
 }
-function autoVolume() {
+function autoVolume(partVol = 1) {                       // 합주 중 내 볼륨 = 기본(0.7) × 이 파트에 저장된 볼륨. 친구에게도 이 크기로 전달된다
   if (!savedVol) savedVol = [+totalRow.querySelector('input').value, +$('volume').value, new Map([...peers.values()].map(p => [p, p.mix ?? 1]))];
-  applyVolume(Math.max(0.6, Math.min(1, Math.sqrt(2 / (peers.size + 1)))), 0.7, new Map());
-  drumLevel(0.55);
+  applyVolume(Math.max(0.6, Math.min(1, Math.sqrt(2 / (peers.size + 1)))), Math.min(1.4, 0.7 * partVol), new Map());
 }
 function restoreVolume() {
   if (!savedVol) return;
-  applyVolume(...savedVol); drumLevel(1); savedVol = null;
+  applyVolume(...savedVol); savedVol = null;
 }
 const myVol = $('volume').closest('label');
 myVol.querySelector('span').textContent = '내 볼륨';
@@ -2513,10 +2507,11 @@ function makePart(song, role) {                 // 멜로디와 코드로 파트
   return out;
 }
 const ROLE = { mel: '멜로디', harm: '화음', bass: '베이스', arp: '반주', drum: '리듬' };
+const ROLE_VOL = { mel: 1, harm: 0.75, bass: 0.9, arp: 0.7, drum: 0.55 };      // 기본 곡의 파트별 볼륨. 멜로디가 잘 들리게
 const SONGS = {};
 function addSong(id, name, cat, bpm, step, band, ch, mel) {
   const song = { name, cat, bpm, step, ch, mel };
-  song.parts = band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, label: `${INST[inst]} (${ROLE[role]})`, notes: makePart(song, role) }; });
+  song.parts = band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, label: `${INST[inst]} (${ROLE[role]})`, notes: makePart(song, role), vol: ROLE_VOL[role] }; });
   song.sec = Math.round(song.parts[0].notes.reduce((t, n) => t + n[1], 0) * 60 / bpm);
   song.level = Math.min(3, Math.max(1, Math.round(parseMel(mel).filter(n => n[0]).length / song.sec * 1.3)));
   SONGS[id] = song;
@@ -2525,7 +2520,7 @@ function addSong(id, name, cat, bpm, step, band, ch, mel) {
 function addCustomSong({ id, name, bpm, parts }) {
   const end = Math.max(1, ...parts.flatMap(p => p.notes.map(n => n[1] + n[2]))), sec = Math.max(1, Math.round(end * 60 / bpm));
   SONGS[id] = { name, cat: '내 음악', bpm, mine: true, sec, level: Math.min(3, Math.max(1, Math.round(parts[0].notes.length / sec * 1.3))),
-    parts: parts.map(p => ({ inst: p.inst, name: p.name, label: `${INST[p.inst]} (${p.name})`, seq: p.notes })) };
+    parts: parts.map(p => ({ inst: p.inst, name: p.name, label: `${INST[p.inst]} (${p.name})`, seq: p.notes, vol: p.vol ?? 1 })) };
 }
 for (const song of window.SONG_LIST || []) addSong(...song);
 const speedOpts = [50, 60, 70, 80, 90, 100, 120].map(v => `<option value="${v}"${v === 100 ? ' selected' : ''}>${v}%</option>`).join('');
@@ -2561,7 +2556,7 @@ function songKey(text) {                      // 내용이 같으면 같은 번�
 }
 function packSong(id) {
   const s = SONGS[id]; if (!s) return '';
-  const parts = s.parts.map(p => { let t = 0; return { i: p.inst, n: p.name || ROLE[p.role] || '파트', s: p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]) }; });
+  const parts = s.parts.map(p => { let t = 0; return { i: p.inst, n: p.name || ROLE[p.role] || '파트', v: p.vol ?? 1, s: p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]) }; });
   return JSON.stringify({ n: s.name, b: s.bpm, p: parts.map(p => ({ ...p, s: p.s.map(n => n.map(v => Math.round(v * 1000) / 1000)) })) });
 }
 function openSong(text, by) {                 // 받은 내용은 그대로 믿지 않고 하나씩 검사한다
@@ -2569,7 +2564,7 @@ function openSong(text, by) {                 // 받은 내용은 그대로 믿�
   if (!num(o.b, 40, 220) || !Array.isArray(o.p) || !o.p.length || o.p.length > 8) throw new Error();
   const parts = o.p.map(p => {
     if (!Object.hasOwn(INST, p.i) || !Array.isArray(p.s) || !p.s.length || p.s.length > 6000) throw new Error();
-    return { inst: p.i, name: tidy(p.n, 12) || '파트', notes: p.s.map(n => { if (!Array.isArray(n) || !Number.isInteger(n[0]) || !num(n[0], FIRST_MIDI, LAST_MIDI) || !num(n[1], 0, 3000) || !num(n[2], 0.01, 400)) throw new Error(); return [n[0], n[1], n[2]]; }) };
+    return { inst: p.i, name: tidy(p.n, 12) || '파트', vol: num(p.v, 0, 2) ? p.v : 1, notes: p.s.map(n => { if (!Array.isArray(n) || !Number.isInteger(n[0]) || !num(n[0], FIRST_MIDI, LAST_MIDI) || !num(n[1], 0, 3000) || !num(n[2], 0.01, 400)) throw new Error(); return [n[0], n[1], n[2]]; }) };
   });
   const key = songKey(text), name = tidy(o.n, 24) || '이름 없는 곡';
   songData[key] = text;
@@ -2762,7 +2757,7 @@ function songMsg(m) {
     if (!SONGS[m.id]) return true;
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') { if (!SONGS[m.id]) jamInfo('곡을 아직 받지 못해 이번에는 관람합니다.', true); else if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; autoVolume(); $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
+  } else if (m.t === 'play') { if (!SONGS[m.id]) jamInfo('곡을 아직 받지 못해 이번에는 관람합니다.', true); else if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; autoVolume(SONGS[m.id].parts[m.part].vol); $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }
@@ -3017,9 +3012,9 @@ function drawStaff(now) {
   }
 }
 </script>
-<script src="voice.js?v=20261224c"></script>
-<script src="editor.js?v=20261224c"></script>
-<script src="mykit.js?v=20261224c"></script>
+<script src="voice.js?v=20261224d"></script>
+<script src="editor.js?v=20261224d"></script>
+<script src="mykit.js?v=20261224d"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {

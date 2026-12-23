@@ -98,11 +98,11 @@
   // ── 넣을 소리들 ──
   function pads(box, list) { box.textContent = list.length ? '' : '조각이 없습니다. "내 소리 만들기"에서 먼저 만들어 주세요.'; for (const [name, get] of list) { const b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.onclick = () => put(name, get()); box.appendChild(b); } }
   for (const [id, kit] of [['kitDrums', 'drums'], ['kitPerc', 'perc']]) pads(q(id), kits[kit].sounds.map((s, i) => [s[0], () => drumCopy(kit, i)]));
-  const copies = {};                                    // 합주 중 드럼 볼륨 자동 조절에 영향받지 않게 복사본을 쓴다
+  const copies = {};                                    // 피치를 바꿔도 원래 드럼에 영향이 없게 복사본을 쓴다
   function drumCopy(kit, i) {
     const k = kit + i; if (copies[k]) return copies[k];
     const src = kitBufs(kit)[i], b = new AudioBuffer({ length: src.length, sampleRate: src.sampleRate, numberOfChannels: 1 });
-    b.copyToChannel(kit === 'drums' && drumOrig ? drumOrig[i] : src.getChannelData(0), 0); return copies[k] = b;
+    b.copyToChannel(src.getChannelData(0), 0); return copies[k] = b;
   }
   const setNow = () => sets[+q('kitSet').value] || sets[0];
   function clipPads() { pads(q('kitClips'), setNow().map(c => [c.name, () => played(c)])); q('kitFill').disabled = !setNow().length; }
