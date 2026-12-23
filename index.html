@@ -405,7 +405,8 @@ body:has(#jamBox.in) #chatOpen { display: block; }
     <div class="row" style="margin-top:8px">
       <input type="number" id="splitN" min="2" max="32" value="5" style="width:64px" aria-label="등분 개수"><button id="evenSplitBtn">N등분</button>
       <button id="addTrimBtn">선택 구간을 조각 1개로 추가</button>
-      <button id="segApplyBtn" disabled>나눈 구간으로 조각 추가하기</button>
+      <button id="segApplyBtn" disabled>선택한 세트에 추가</button>
+      <button id="segNewBtn" disabled>새 세트로 만들기</button>
       <button id="clearClipsBtn" disabled>이 세트 조각 지우기</button>
     </div>
     <p class="sub" id="segInfo"></p>
@@ -1507,8 +1508,8 @@ $('gameStopBtn').onclick = () => endGame(false);
 
 // ===== 순서 모드: 소리 조각 + 연달아 치기 =====
 const SEQ_OFF = 10;                  // 리셋 시간 슬라이더가 이 값이면 "리셋 안 함"
-const SET_COLORS = ['#0f6e6e', '#c0661a', '#6a3fb5', '#b8325a'];
-const sets = SET_COLORS.map(() => []);   // 조각 세트 4개, 조각: { name, buffer, semi, speed }
+const SET_COLORS = ['#0f6e6e', '#c0661a', '#6a3fb5', '#b8325a', '#2563a8', '#4d7c0f'];
+const sets = [[]];                       // 세트 목록. 세트 = 조각 배열(.title은 이름), 조각: { name, buffer, semi, speed }
 let setIdx = 0, clips = sets[0];         // clips는 지금 선택한 세트를 가리킨다
 let seqMode = false, seqIdx = 0, seqTimer = null;
 let segs = [], drag = null;          // 나누기 미리보기 구간 { s, e } (0~1 비율)
@@ -1546,36 +1547,60 @@ let clipSaveTimer = null;
 function saveClips() {
   clearTimeout(clipSaveTimer);
   clipSaveTimer = setTimeout(async () => {
-    try { await dbRun('readwrite', st => st.put(sets.flatMap((list, set) => list.map(c => ({ set, name: c.name, semi: c.semi, speed: c.speed, data: bufToData(c.buffer) }))), 'clips')); }
+    try { await dbRun('readwrite', st => st.put(sets.flatMap((list, set) => list.map(c => ({ set, name: c.name, semi: c.semi, speed: c.speed, data: bufToData(c.buffer) }))), 'clips'));
+      await dbRun('readwrite', st => st.put(sets.map(l => l.title || ''), 'setNames')); }
     catch (e) { setStatus('조각을 저장하지 못했습니다: ' + (e.message || e), true); }
   }, 300);
 }
 (async function loadClips() {
   try {
     const list = await dbRun('readonly', st => st.get('clips'));
+    const titles = await dbRun('readonly', st => st.get('setNames'));
     if (!list) return;
+    const count = Math.max(1, titles ? titles.length : 0, ...list.map(r => (r.set || 0) + 1));
+    while (sets.length < count) sets.push([]);
+    if (titles) titles.forEach((t, i) => { sets[i].title = t; });
     list.forEach(r => sets[r.set || 0].push({ name: r.name, semi: r.semi || 0, speed: r.speed || 1, buffer: dataToBuffer(r.data) }));   // 예전 조각은 1번 세트로
     renderClips();
   } catch (e) { /* 저장소를 못 쓰는 환경이면 빈 목록으로 시작 */ }
 })();
 
 // --- 조각 목록 / 순서 칩 UI ---
+const setColor = i => SET_COLORS[i % SET_COLORS.length];
+const setLabel = i => `${i + 1}번 ${sets[i].title || '세트'}`;
 function renderSets() {
-  document.documentElement.style.setProperty('--set', SET_COLORS[setIdx]);
+  document.documentElement.style.setProperty('--set', setColor(setIdx));
   $('setBarPlay').hidden = !seqMode;
   $('pianoWrap').classList.toggle('seq', seqMode);
   for (const bar of document.querySelectorAll('.setbar')) {
-    bar.textContent = bar.id === 'setBarPlay' ? '조각 세트 (Caps Lock) ' : '편집할 세트 ';
-    sets.forEach((list, i) => {
+    const edit = bar.id === 'setBarEdit';
+    bar.textContent = edit ? '선택한 세트 ' : '조각 세트 (Caps Lock) ';
+    const mk = (text, fn) => {
       const b = document.createElement('button');
-      b.type = 'button'; b.textContent = `${i + 1}번 (${list.length})`;
-      b.style.setProperty('--c', SET_COLORS[i]);
-      b.setAttribute('aria-pressed', i === setIdx);
-      b.onclick = () => { b.blur(); switchSet(i); };
+      b.type = 'button'; b.textContent = text;
+      b.onclick = () => { b.blur(); fn(); };
       bar.appendChild(b);
+      return b;
+    };
+    sets.forEach((list, i) => {
+      const b = mk(`${setLabel(i)} (${list.length})`, () => switchSet(i));
+      b.style.setProperty('--c', setColor(i));
+      b.setAttribute('aria-pressed', i === setIdx);
     });
+    if (!edit) continue;                   // 관리 버튼은 편집 영역에만
+    mk('+ 새 세트', addSet);
+    mk('이름 바꾸기', () => {
+      const t = prompt('세트 이름', sets[setIdx].title || '');
+      if (t === null) return;
+      sets[setIdx].title = t.trim().slice(0, 12); saveClips(); renderChips();
+    });
+    mk('세트 삭제', () => {
+      if (!confirm(`${setLabel(setIdx)}와 안의 조각 ${clips.length}개를 삭제할까요?`)) return;
+      sets.splice(setIdx, 1); saveClips(); switchSet(Math.min(setIdx, sets.length - 1));
+    }).disabled = sets.length === 1;
   }
 }
+function addSet() { sets.push([]); saveClips(); switchSet(sets.length - 1); }
 let flashTimer = null;
 function switchSet(i) {
   setIdx = i; clips = sets[i];
@@ -1583,7 +1608,7 @@ function switchSet(i) {
   renderClips();
   let f = $('setFlash');
   if (!f) { f = document.createElement('div'); f.id = 'setFlash'; document.body.appendChild(f); }
-  f.textContent = `${i + 1}번 세트`; f.style.background = SET_COLORS[i]; f.hidden = false;
+  f.textContent = setLabel(i); f.style.background = setColor(i); f.hidden = false;
   clearTimeout(flashTimer); flashTimer = setTimeout(() => { f.hidden = true; }, 700);
 }
 // Mac은 Caps Lock이 켜질 때 keydown, 꺼질 때 keyup만 보내므로 둘 다 받는다
@@ -1629,7 +1654,7 @@ function renderClips() {
     mk('삭제', () => { clips.splice(i, 1); clipsChanged(); });
     const move = document.createElement('select');
     move.setAttribute('aria-label', `조각 ${i + 1}의 세트`);
-    sets.forEach((_, k) => move.add(new Option(`${k + 1}번 세트`, k, false, k === setIdx)));
+    sets.forEach((_, k) => move.add(new Option(setLabel(k), k, false, k === setIdx)));
     move.onchange = () => { sets[+move.value].push(...clips.splice(i, 1)); clipsChanged(); };
     li.appendChild(move);
     for (const [prop, label, min, max, step, def] of [['semi', '피치', -12, 12, 1, 0], ['speed', '속도', 0.5, 2, 0.05, 1]]) {
@@ -1660,7 +1685,7 @@ function drawSegs() {
 function setSegs(list) {
   segs = list;
   $('segInfo').textContent = list.length ? `${list.length}개 구간 — 파형의 주황색 경계를 끌어서 고칠 수 있습니다.` : '';
-  $('segApplyBtn').disabled = !list.length;
+  $('segApplyBtn').disabled = $('segNewBtn').disabled = !list.length;
   drawWave();
 }
 $('autoSplitBtn').onclick = () => {
@@ -1681,7 +1706,11 @@ $('segApplyBtn').onclick = () => {
   segs.forEach(g => clips.push({ name: `조각 ${clips.length + 1}`, buffer: sliceBuffer(recordedBuffer, g.s, g.e) }));
   setSegs([]);
   clipsChanged();
-  setStatus(`소리 조각 ${added}개를 추가했습니다(총 ${clips.length}개). 위에서 "순서 모드"를 고르면 연달아 칠 수 있습니다.`);
+  setStatus(`${setLabel(setIdx)}에 조각 ${added}개를 추가했습니다(이 세트 ${clips.length}개). 위에서 "순서 모드"를 고르면 연달아 칠 수 있습니다.`);
+};
+$('segNewBtn').onclick = () => {
+  if (clips.length) addSet();        // 지금 세트가 비어 있으면 거기에 담는다
+  $('segApplyBtn').onclick();
 };
 $('addTrimBtn').onclick = () => {
   if (!recordedBuffer) { setStatus('먼저 녹음하거나 파일을 불러오세요.', true); return; }
@@ -2751,5 +2780,77 @@ function drawStaff(now) {
 }
 </script>
 <script src="voice.js"></script>
+<script>
+// ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
+(() => {
+  const css = document.createElement('style');
+  css.textContent = `
+  #focusView { position:fixed; inset:0; z-index:35; background:#101a26; color:#eef3f7; overflow:auto; padding:64px 16px 16px; box-sizing:border-box; display:flex; flex-direction:column; gap:12px; }
+  #focusView[hidden] { display:none; }
+  #focusExit { position:absolute; top:12px; left:12px; }
+  #focusRoom { flex:1; min-height:0; overflow:auto; background:var(--panel); color:var(--ink); border-radius:10px; padding:12px; }
+  #focusRoom h3 { margin:0 0 8px; }
+  #focusList button { display:flex; justify-content:space-between; gap:12px; width:100%; margin-top:6px; }
+  #focusView #piano { height:clamp(180px, 45vh, 420px); }`;
+  document.head.appendChild(css);
+  const make = (tag, id, text) => { const el = document.createElement(tag); if (id) el.id = id; if (text) el.textContent = text; return el; };
+  const view = make('div', 'focusView'), room = make('div', 'focusRoom'), title = make('h3'), nick = make('input'), list = make('div', 'focusList');
+  const openBtn = make('button', 'focusBtn', '⛶ 몰입 모드'), exitBtn = make('button', 'focusExit', '✕ 나가기 (Esc)');
+  nick.placeholder = '닉네임'; nick.maxLength = 12; nick.setAttribute('aria-label', '닉네임');
+  room.append(title, nick, list); view.append(exitBtn, room); view.hidden = true; document.body.appendChild(view);
+  $('pianoWrap').before(openBtn);
+
+  let moved = [], timer = null;
+  function move(el, to, before) {          // 옮기기 전 자리를 표시해 두고, 나갈 때 되돌린다
+    if (!el) return;
+    const mark = document.createComment('focus');
+    el.before(mark); to.insertBefore(el, before || null); moved.push([el, mark]);
+  }
+  async function refresh() {
+    const inRoom = !!jamMe;
+    nick.hidden = list.hidden = inRoom;
+    $('jamPlayers').hidden = !inRoom;
+    if (inRoom) { title.textContent = $('roomHead').textContent; return; }
+    title.textContent = '공개방';
+    try {
+      const rooms = (await (await fetch(JAM_DEFAULT_SERVER.replace(/^ws/, 'http') + '/rooms')).json()).filter(r => r.type === 'public');
+      if (jamMe) return;
+      list.textContent = rooms.length ? '' : '열린 공개방이 없습니다.';
+      for (const r of rooms) {
+        const b = make('button');
+        b.append(make('span', '', r.title), make('span', '', `${r.n}/${r.max}명`));
+        b.onclick = () => {
+          b.blur();
+          if (!nick.value.trim()) { nick.focus(); return; }
+          mode = 'together'; back.hidden = true; $('nick').value = nick.value.trim();
+          enter({ code: r.code });
+        };
+        list.appendChild(b);
+      }
+    } catch (e) { list.textContent = '서버에 연결하는 중입니다.'; }
+  }
+  function open() {
+    if (!view.hidden) return;
+    getCtx();
+    view.hidden = false; nick.value = $('nick').value;
+    for (const id of ['setBarPlay', 'scrollBtns', 'pianoWrap']) move($(id), view, room);
+    move($('jamPlayers'), room);
+    refresh(); timer = setInterval(refresh, 3000);
+    const full = document.documentElement.requestFullscreen;
+    if (full) full.call(document.documentElement).catch(() => {});   // 전체 화면이 안 되는 기기는 창 안에 꽉 채움
+  }
+  function close() {
+    if (view.hidden) return;
+    clearInterval(timer);
+    for (const [el, mark] of moved.reverse()) mark.replaceWith(el);
+    moved = []; $('jamPlayers').hidden = false; view.hidden = true;
+    if (document.fullscreenElement) document.exitFullscreen();
+  }
+  openBtn.onclick = () => { openBtn.blur(); open(); };
+  exitBtn.onclick = close;
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) close(); });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+})();
+</script>
 </body>
 </html>
