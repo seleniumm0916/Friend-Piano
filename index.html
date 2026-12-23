@@ -2154,7 +2154,31 @@ function slider(text, max, value, onInput) {
 const settings = document.createElement('details');
 settings.innerHTML = '<summary>설정</summary><div></div><div></div>';
 var [basic, friends] = settings.querySelectorAll('div');
-basic.appendChild(slider('전체 볼륨', 2, totalVol(), v => { store.set('totalVol', v); if (outBus) outBus.gain.value = v; }));
+const totalRow = slider('전체 볼륨', 2, totalVol(), v => { store.set('totalVol', v); if (outBus) outBus.gain.value = v; });
+basic.appendChild(totalRow);
+var savedVol = null, drumOrig = null;      // 합주 중에만 바꾸고 저장하지 않는다
+function drumLevel(v) {
+  const bufs = kitBufs('drums');
+  drumOrig = drumOrig || bufs.map(x => x.getChannelData(0).slice());
+  bufs.forEach((x, i) => { x.getChannelData(0).set(drumOrig[i].map(y => y * v)); });
+}
+function applyVolume(total, own, friend) {
+  const sliders = [totalRow.querySelector('input'), $('volume')];
+  sliders[0].value = total; sliders[1].value = own;
+  totalRow.querySelector('b').textContent = Math.round(total * 100) + '%';
+  if (outBus) outBus.gain.value = total;
+  if (masterGain) masterGain.gain.value = own;
+  peers.forEach(p => { const v = friend.get(p) ?? 1; p.mix = v; if (p.row) p.row.querySelector('input').value = v; if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
+}
+function autoVolume() {
+  if (!savedVol) savedVol = [+totalRow.querySelector('input').value, +$('volume').value, new Map([...peers.values()].map(p => [p, p.mix ?? 1]))];
+  applyVolume(Math.max(0.6, Math.min(1, Math.sqrt(2 / (peers.size + 1)))), 0.7, new Map());
+  drumLevel(0.55);
+}
+function restoreVolume() {
+  if (!savedVol) return;
+  applyVolume(...savedVol); drumLevel(1); savedVol = null;
+}
 const myVol = $('volume').closest('label');
 myVol.querySelector('span').textContent = '내 볼륨';
 myVol.className = 'vol';
@@ -2408,7 +2432,7 @@ const INST = { piano: '피아노', violin: '바이올린', cello: '첼로', flut
 const parseMel = str => str.trim().split(/\s+/).map(t => {
   const [, n, sharp, oct, len] = t.match(/^([a-g-])(#?)([',]?)([\d.]*)$/);
   let midi = n === '-' ? null : 60 + { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[n] + (sharp ? 1 : 0) + (oct === "'" ? 12 : oct === ',' ? -12 : 0);
-  while (midi > 76) midi -= 12;
+  while (midi > 88) midi -= 12;
   return [midi, +len || 1];
 });
 const CHORD = { C: [48, 52, 55], Dm: [50, 53, 57], Em: [52, 55, 59], F: [53, 57, 60], G: [55, 59, 62], Am: [57, 60, 64] };
@@ -2427,7 +2451,7 @@ function makePart(song, role) {                 // 멜로디와 코드로 파트
 }
 const ROLE = { mel: '멜로디', harm: '화음', bass: '베이스', arp: '반주', drum: '리듬' };
 const SONGS = {};
-function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 2) {
+function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 1) {
   const song = { name, cat, bpm, step, ch, mel, rep };
   song.parts = band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, label: `${INST[inst]} (${ROLE[role]})`, notes: makePart(song, role) }; });
   song.sec = Math.round(song.parts[0].notes.reduce((t, n) => t + n[1], 0) * 60 / bpm);
@@ -2460,7 +2484,7 @@ function renderParts() {
 }
 $('partSel').onchange = () => jamSend({ t: 'part', part: +$('partSel').value });
 $('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
-const keyName = midi => midiToLabel[midi] || '';
+const keyName = midi => midiToLabel[midi] || (midiToLabel[midi - 24] ? '␣' + midiToLabel[midi - 24] : '');   // ␣ = Space와 함께
 const songNow = () => run.pos + (run.paused ? 0 : (performance.now() / 1000 - run.anchor) * run.rate);
 const lanesOf = seq => [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
 function retime(rate, paused) {          // 지금 위치를 저장한 뒤 속도·정지 상태를 바꾼다
@@ -2488,11 +2512,11 @@ function control(msg, local) {
   else if (hostId === jamMe) jamSend(msg);
   else judge('방장만 조작할 수 있어요', '#ffe16b');
 }
-function stopGuide() { cancelAnimationFrame(raf); run = null; if ($('soloPause')) $('soloPause').textContent = '⏸ 일시정지'; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
+function stopGuide() { if (typeof restoreVolume === 'function') restoreVolume(); cancelAnimationFrame(raf); run = null; if ($('soloPause')) $('soloPause').textContent = '⏸ 일시정지'; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
 // 조옮김: 건반 범위를 벗어난 음은 옥타브를 접는다. 드럼은 음높이가 악기 종류라서 그대로 둔다
 function shiftNote(midi, key, inst) {
   if (!midi || !key || inst === 'drums') return midi;
-  const range = Object.keys(midiToLabel).map(Number), lo = Math.min(...range), hi = Math.max(...range);
+  const range = Object.keys(midiToLabel).map(Number), lo = Math.min(...range), hi = midi > 76 ? 88 : Math.max(...range);
   let m = midi + key;
   while (m > hi) m -= 12;
   while (m < lo) m += 12;
@@ -2581,7 +2605,7 @@ function frame() {
   if (now > run.end + run.rate) return finishRun();
   raf = requestAnimationFrame(frame);
 }
-function finishRun() {
+function finishRun() { restoreVolume();
   const r = run, total = r.seq.length, acc = Math.round((r.perfect + r.good * 0.6) / total * 100);
   stopGuide();
   $('fallResult').textContent = `결과: ${r.score}점, 정확도 ${acc}% (PERFECT ${r.perfect}, GOOD ${r.good}, MISS ${r.miss}, 최대 ${r.best}콤보)`;
@@ -2608,7 +2632,7 @@ function songMsg(m) {
   } else if (m.t === 'suggest') {
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') { if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
+  } else if (m.t === 'play') { if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; autoVolume(); $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }
@@ -2834,6 +2858,7 @@ function drawStaff(now) {
 }
 </script>
 <script src="voice.js"></script>
+<script src="editor.js"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {
