@@ -195,6 +195,15 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 .song span { color: #c98a00; }
 #staff { display: block; width: 100%; max-width: 760px; height: auto !important; aspect-ratio: 900 / 210; margin: 6px auto; border: 1px solid var(--line); border-radius: 10px; }
 #staff[hidden] { display: none; }
+  .setbar { display:flex; gap:6px; margin:8px 0; flex-wrap:wrap; align-items:center; }
+  .setbar[hidden] { display:none; }
+  .setbar button { border:3px solid var(--c); font-weight:700; }
+  .setbar button[aria-pressed=true] { background:var(--c); color:#fff; }
+  #pianoWrap.seq { border-top:8px solid var(--set); }
+  #seqChips .chip.next { outline:3px solid var(--set); }
+  #setFlash { position:fixed; left:50%; top:30%; transform:translateX(-50%); padding:14px 30px; border-radius:10px; color:#fff; font-size:2rem; font-weight:700; pointer-events:none; z-index:50; }
+  .fx { display:inline-flex; gap:4px; align-items:center; font-size:.85rem; }
+  .fx input { width:90px; }
 </style>
 </head>
 <body>
@@ -310,6 +319,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </section>
 
   <section>
+    <div class="setbar" id="setBarPlay" hidden></div>
     <div id="pianoWrap"><div id="piano"></div></div>
     <p class="hint">마우스·터치·키보드로 연주합니다. 아래 줄 Z~/ 는 C3부터, 윗줄 Q~P 는 C4부터입니다. Shift를 누르고 있으면 건반에서 손을 떼도 소리가 이어집니다.</p>
   </section>
@@ -371,6 +381,10 @@ body:has(#jamBox.in) #chatOpen { display: block; }
     </div>
 
     <div class="opts" style="margin-top:12px">
+      <label><span>내 소리 피치 <b id="mySemiVal">0</b>반음</span><input type="range" id="mySemi" min="-12" max="12" step="1" value="0"></label>
+      <label><span>내 소리 속도 <b id="mySpeedVal">1</b>배</span><input type="range" id="mySpeed" min="0.5" max="2" step="0.05" value="1"></label>
+    </div>
+    <div class="opts" style="margin-top:12px">
       <label>원음이 나는 건반 (녹음한 소리의 높이)
         <select id="rootSel"></select>
       </label>
@@ -392,9 +406,10 @@ body:has(#jamBox.in) #chatOpen { display: block; }
       <input type="number" id="splitN" min="2" max="32" value="5" style="width:64px" aria-label="등분 개수"><button id="evenSplitBtn">N등분</button>
       <button id="addTrimBtn">선택 구간을 조각 1개로 추가</button>
       <button id="segApplyBtn" disabled>나눈 구간으로 조각 추가하기</button>
-      <button id="clearClipsBtn" disabled>조각 모두 지우기</button>
+      <button id="clearClipsBtn" disabled>이 세트 조각 지우기</button>
     </div>
     <p class="sub" id="segInfo"></p>
+    <div class="setbar" id="setBarEdit"></div>
     <ol id="clipList"></ol>
   </details>
 </main>
@@ -733,12 +748,77 @@ function setSample(buf, msg) {
   $('trimStart').value = 0; $('trimEnd').value = 1000;
   $('trimStart').disabled = $('trimEnd').disabled = false;
   $('previewBtn').disabled = false;
+  $('mySemi').value = 0; $('mySpeed').value = 1; showMyFx();
   const opt = $('mineOpt');
   opt.disabled = false; opt.textContent = '내 소리';
   $('soundSel').value = 'mine';       // 새로 만든 소리를 바로 연주에 사용
   buildCustomBuffer();
   setStatus(`${msg} · 길이 ${buf.duration.toFixed(2)}초. "내 소리"로 연주할 수 있습니다.`);
 }
+
+// ===== 피치·속도를 따로 조절 =====
+const fxCache = new WeakMap();   // 원본 → (설정값 → 처리 결과)
+let customRaw = null;            // 피치·속도 적용 전의 "내 소리"
+// WSOLA: 파형이 가장 잘 이어지는 위치를 찾아 겹쳐 붙여서, 음높이는 두고 길이만 k배로 만든다
+function stretch(chs, sr, k) {
+  const len = chs[0].length, N = Math.min(len, Math.round(sr * 0.04)) & ~1, H = N / 2;
+  const outLen = Math.max(1, Math.floor(len * k)), range = Math.round(sr * 0.01);
+  const out = chs.map(() => new Float32Array(outLen)), wsum = new Float32Array(outLen), x = chs[0];
+  let prev = 0;
+  for (let o = 0; o < outLen; o += H) {
+    let p = Math.min(len - N, Math.round(o / k));
+    if (o > 0) {
+      const want = prev + H, lo = Math.max(0, p - range), hi = Math.min(len - N, p + range);
+      let best = -Infinity;
+      for (let q = lo; q <= hi; q += 2) {
+        let c = 0, e = 1e-9;
+        for (let i = 0; i < H && want + i < len; i += 4) { c += x[q + i] * x[want + i]; e += x[q + i] * x[q + i]; }
+        const score = c / Math.sqrt(e);
+        if (score > best) { best = score; p = q; }
+      }
+    }
+    for (let i = 0; i < N && o + i < outLen; i++) {
+      const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 0.5) / N);
+      wsum[o + i] += w;
+      for (let ch = 0; ch < chs.length; ch++) out[ch][o + i] += chs[ch][p + i] * w;
+    }
+    prev = p;
+  }
+  for (const d of out) for (let i = 0; i < outLen; i++) if (wsum[i] > 1e-6) d[i] /= wsum[i];
+  return out;
+}
+// 리샘플링: 읽는 간격을 r배로 하면 음높이가 r배, 길이는 1/r배
+function resample(d, r) {
+  const out = new Float32Array(Math.max(1, Math.floor(d.length / r)));
+  for (let i = 0; i < out.length; i++) {
+    const t = i * r, a = Math.floor(t), b = Math.min(d.length - 1, a + 1);
+    out[i] = d[a] + (d[b] - d[a]) * (t - a);
+  }
+  return out;
+}
+function applyFx(buf, semi, speed) {
+  if ((!semi && speed === 1) || buf.length < 256) return buf;
+  if (!fxCache.has(buf)) fxCache.set(buf, new Map());
+  const key = semi + '/' + speed, m = fxCache.get(buf);
+  if (!m.has(key)) {
+    const r = Math.pow(2, semi / 12);
+    const chs = Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i));
+    const data = stretch(chs, buf.sampleRate, r / speed).map(d => resample(d, r));   // 늘린 뒤 리샘플
+    const out = new AudioBuffer({ length: data[0].length, sampleRate: buf.sampleRate, numberOfChannels: data.length });
+    data.forEach((d, i) => out.copyToChannel(d, i));
+    m.set(key, out);
+  }
+  return m.get(key);
+}
+const played = c => applyFx(c.buffer, c.semi || 0, c.speed || 1);   // 실제로 재생할 조각 소리
+function applyMyFx() {
+  if (!customRaw) return;
+  customBuffer = applyFx(customRaw, +$('mySemi').value, +$('mySpeed').value);
+  applySound();
+}
+function showMyFx() { $('mySemiVal').textContent = $('mySemi').value; $('mySpeedVal').textContent = $('mySpeed').value; }
+$('mySemi').oninput = $('mySpeed').oninput = showMyFx;
+$('mySemi').onchange = $('mySpeed').onchange = e => { applyMyFx(); e.target.blur(); };
 
 // 선택 구간만 복사 + 볼륨 정규화 + 클릭 노이즈 방지용 짧은 페이드
 function buildCustomBuffer() {
@@ -764,10 +844,10 @@ function buildCustomBuffer() {
       d[i] *= g;
     }
   }
-  customBuffer = buf;
+  customRaw = buf;
   $('saveBtn').disabled = false;
   $('exportSampleBtn').disabled = false;
-  applySound();
+  applyMyFx();
   drawWave();
 }
 
@@ -839,8 +919,8 @@ function refreshSaveUI() { $('delBtn').disabled = !hasSaved; }
 $('saveBtn').onclick = async () => {
   if (!customBuffer) return;
   try {
-    const channels = Array.from({ length: customBuffer.numberOfChannels }, (_, i) => customBuffer.getChannelData(i).slice());
-    await dbRun('readwrite', st => st.put({ sampleRate: customBuffer.sampleRate, channels, root: customRoot }, 'mine'));
+    const channels = Array.from({ length: customRaw.numberOfChannels }, (_, i) => customRaw.getChannelData(i).slice());
+    await dbRun('readwrite', st => st.put({ sampleRate: customRaw.sampleRate, channels, root: customRoot, semi: +$('mySemi').value, speed: +$('mySpeed').value }, 'mine'));
     hasSaved = true; refreshSaveUI();
     setStatus('내 소리를 저장했습니다. 다음에 열면 자동으로 불러옵니다.');
   } catch (e) { setStatus('저장하지 못했습니다: ' + (e.message || e), true); }
@@ -862,6 +942,7 @@ $('delBtn').onclick = async () => {
     $('rootSel').value = customRoot;
     hasSaved = true; refreshSaveUI();
     setSample(buf, '저장된 내 소리를 불러왔습니다');
+    $('mySemi').value = v.semi || 0; $('mySpeed').value = v.speed || 1; showMyFx(); applyMyFx();
   } catch (e) { /* 저장소를 못 쓰는 환경이면 기본 소리로 계속 */ }
 })();
 
@@ -1134,7 +1215,7 @@ function recPedal(on) { if (jamMe && !seqMode) jamSend({ t: 'pedal', on }); if (
 
 let takeMetro = false, takeBpm = 100, takeLat = 0, takeRev = 0.2, counting = null;
 function startTake() {
-  if (seqMode && !clips.length) { setStatus('소리 조각이 없습니다. 먼저 조각을 만들어 주세요.', true); return; }
+  if (seqMode && !sets.flat().length) { setStatus('소리 조각이 없습니다. 먼저 조각을 만들어 주세요.', true); return; }
   getCtx();
   if (metroOn) {                 // 메트로놈이 켜져 있으면 1마디(4박) 카운트인 뒤에 녹음 시작
     metroStop(); metroStart();
@@ -1150,7 +1231,7 @@ function beginTake() {
   takeLat = (audioCtx.outputLatency || 0) + (audioCtx.baseLatency || 0);   // 소리가 귀에 닿기까지의 지연
   // 녹음 시작 시점의 소리 설정을 저장해 두면 나중에 설정을 바꿔도 같은 소리로 재생된다
   takeSnap = seqMode
-    ? { src: 'seq', buffer: null, clips: clips.map(c => c.buffer), clipNames: clips.map(c => c.name), cutPrev: $('seqCut').checked, pitch: $('seqPitch').checked, root: 60, len: MAX_LEN, rel: parseFloat($('release').value), loop: false }
+    ? { src: 'seq', buffer: null, clips: sets.flat().map(played), clipNames: sets.flat().map(c => c.name), cutPrev: $('seqCut').checked, pitch: $('seqPitch').checked, root: 60, len: MAX_LEN, rel: parseFloat($('release').value), loop: false }
     : curKit ? { src: curKit, buffer: null, clips: kitBufs(curKit), clipNames: kits[curKit].sounds.map(x => x[0]), cutPrev: false, pitch: false, choke: kits[curKit].choke, root: 60, len: MAX_LEN, rel: parseFloat($('release').value), loop: false }
     : { src: $('soundSel').value, buffer: playBuffer, root: rootMidi, len: parseFloat($('len').value), rel: parseFloat($('release').value), loop: $('loop').checked || autoLoop };
   takeVol = parseFloat($('volume').value);
@@ -1426,7 +1507,9 @@ $('gameStopBtn').onclick = () => endGame(false);
 
 // ===== 순서 모드: 소리 조각 + 연달아 치기 =====
 const SEQ_OFF = 10;                  // 리셋 시간 슬라이더가 이 값이면 "리셋 안 함"
-const clips = [];                    // 소리 조각: { name, buffer }
+const SET_COLORS = ['#0f6e6e', '#c0661a', '#6a3fb5', '#b8325a'];
+const sets = SET_COLORS.map(() => []);   // 조각 세트 4개, 조각: { name, buffer, semi, speed }
+let setIdx = 0, clips = sets[0];         // clips는 지금 선택한 세트를 가리킨다
 let seqMode = false, seqIdx = 0, seqTimer = null;
 let segs = [], drag = null;          // 나누기 미리보기 구간 { s, e } (0~1 비율)
 
@@ -1463,7 +1546,7 @@ let clipSaveTimer = null;
 function saveClips() {
   clearTimeout(clipSaveTimer);
   clipSaveTimer = setTimeout(async () => {
-    try { await dbRun('readwrite', st => st.put(clips.map(c => ({ name: c.name, data: bufToData(c.buffer) })), 'clips')); }
+    try { await dbRun('readwrite', st => st.put(sets.flatMap((list, set) => list.map(c => ({ set, name: c.name, semi: c.semi, speed: c.speed, data: bufToData(c.buffer) }))), 'clips')); }
     catch (e) { setStatus('조각을 저장하지 못했습니다: ' + (e.message || e), true); }
   }, 300);
 }
@@ -1471,16 +1554,53 @@ function saveClips() {
   try {
     const list = await dbRun('readonly', st => st.get('clips'));
     if (!list) return;
-    list.forEach(r => clips.push({ name: r.name, buffer: dataToBuffer(r.data) }));
+    list.forEach(r => sets[r.set || 0].push({ name: r.name, semi: r.semi || 0, speed: r.speed || 1, buffer: dataToBuffer(r.data) }));   // 예전 조각은 1번 세트로
     renderClips();
   } catch (e) { /* 저장소를 못 쓰는 환경이면 빈 목록으로 시작 */ }
 })();
 
 // --- 조각 목록 / 순서 칩 UI ---
+function renderSets() {
+  document.documentElement.style.setProperty('--set', SET_COLORS[setIdx]);
+  $('setBarPlay').hidden = !seqMode;
+  $('pianoWrap').classList.toggle('seq', seqMode);
+  for (const bar of document.querySelectorAll('.setbar')) {
+    bar.textContent = bar.id === 'setBarPlay' ? '조각 세트 (Caps Lock) ' : '편집할 세트 ';
+    sets.forEach((list, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = `${i + 1}번 (${list.length})`;
+      b.style.setProperty('--c', SET_COLORS[i]);
+      b.setAttribute('aria-pressed', i === setIdx);
+      b.onclick = () => { b.blur(); switchSet(i); };
+      bar.appendChild(b);
+    });
+  }
+}
+let flashTimer = null;
+function switchSet(i) {
+  setIdx = i; clips = sets[i];
+  seqIdx = 0; clearTimeout(seqTimer);      // 새 세트는 첫 조각부터
+  renderClips();
+  let f = $('setFlash');
+  if (!f) { f = document.createElement('div'); f.id = 'setFlash'; document.body.appendChild(f); }
+  f.textContent = `${i + 1}번 세트`; f.style.background = SET_COLORS[i]; f.hidden = false;
+  clearTimeout(flashTimer); flashTimer = setTimeout(() => { f.hidden = true; }, 700);
+}
+// Mac은 Caps Lock이 켜질 때 keydown, 꺼질 때 keyup만 보내므로 둘 다 받는다
+const isApple = /Mac|iP/.test(navigator.platform);
+function capsSwitch(e) {
+  if (e.code !== 'CapsLock' && e.key !== 'CapsLock') return;
+  if (e.type === 'keyup' && !isApple) return;
+  const typing = e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && ['text', 'password', 'number'].includes(e.target.type));
+  if (seqMode && !e.repeat && !typing) switchSet((setIdx + 1) % sets.length);
+}
+window.addEventListener('keydown', capsSwitch);
+window.addEventListener('keyup', capsSwitch);
 function renderChips() {
+  renderSets();
   const box = $('seqChips');
   box.textContent = '';
-  if (!clips.length) { box.textContent = '소리 조각이 없습니다. "내 소리 만들기"에서 녹음한 뒤 조각으로 나눠 주세요.'; return; }
+  if (!clips.length) { box.textContent = `${setIdx + 1}번 세트에 조각이 없습니다. "내 소리 만들기"에서 녹음한 뒤 조각으로 나눠 주세요.`; return; }
   clips.forEach((c, i) => {
     const s = document.createElement('span');
     s.className = 'chip' + (i === seqIdx ? ' next' : '');   // 다음에 나올 조각을 강조
@@ -1500,13 +1620,26 @@ function renderClips() {
     inp.setAttribute('aria-label', `조각 ${i + 1} 이름`);
     inp.onchange = () => { c.name = inp.value.trim() || `조각 ${i + 1}`; saveClips(); renderChips(); };
     const info = document.createElement('span');
-    info.className = 'tkname'; info.textContent = `${i + 1}. ${c.buffer.duration.toFixed(2)}초`;
+    info.className = 'tkname'; info.textContent = `${i + 1}. ${played(c).duration.toFixed(2)}초`;
     li.append(info, inp);
     const mk = (txt, fn, dis) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = fn; b.disabled = !!dis; li.appendChild(b); };
-    mk('▶', () => { const s = getCtx().createBufferSource(); s.buffer = c.buffer; s.connect(masterGain); s.start(); });
+    mk('▶', () => { const s = getCtx().createBufferSource(); s.buffer = played(c); s.connect(masterGain); s.start(); });
     mk('▲', () => { [clips[i - 1], clips[i]] = [clips[i], clips[i - 1]]; clipsChanged(); }, i === 0);
     mk('▼', () => { [clips[i + 1], clips[i]] = [clips[i], clips[i + 1]]; clipsChanged(); }, i === clips.length - 1);
     mk('삭제', () => { clips.splice(i, 1); clipsChanged(); });
+    const move = document.createElement('select');
+    move.setAttribute('aria-label', `조각 ${i + 1}의 세트`);
+    sets.forEach((_, k) => move.add(new Option(`${k + 1}번 세트`, k, false, k === setIdx)));
+    move.onchange = () => { sets[+move.value].push(...clips.splice(i, 1)); clipsChanged(); };
+    li.appendChild(move);
+    for (const [prop, label, min, max, step, def] of [['semi', '피치', -12, 12, 1, 0], ['speed', '속도', 0.5, 2, 0.05, 1]]) {
+      const wrap = document.createElement('label'), r = document.createElement('input'), val = document.createElement('b');
+      wrap.className = 'fx'; r.type = 'range'; r.min = min; r.max = max; r.step = step; r.value = c[prop] ?? def;
+      val.textContent = r.value;
+      r.oninput = () => { val.textContent = r.value; };
+      r.onchange = () => { c[prop] = +r.value; saveClips(); info.textContent = `${i + 1}. ${played(c).duration.toFixed(2)}초`; r.blur(); };
+      wrap.append(label, r, val); li.appendChild(wrap);
+    }
     ol.appendChild(li);
   });
   $('clearClipsBtn').disabled = !clips.length;
@@ -1591,7 +1724,7 @@ $('seqReset').oninput = e => {
 
 // --- 건반을 누를 때: 다음 조각 재생 ---
 function seqNoteOn(midi) {
-  if (!clips.length) { setStatus('소리 조각이 없습니다. "내 소리 만들기"에서 조각을 만들어 주세요.', true); return; }
+  if (!clips.length) { setStatus(`${setIdx + 1}번 세트에 조각이 없습니다.`, true); return; }
   const ctx = getCtx(), resetSec = parseFloat($('seqReset').value);
   clearTimeout(seqTimer);                                   // 마지막으로 친 시점부터 리셋 시간을 잰다
   if (resetSec < SEQ_OFF) seqTimer = setTimeout(() => { seqIdx = 0; renderChips(); }, resetSec * 1000);
@@ -1602,7 +1735,7 @@ function seqNoteOn(midi) {
   const idx = seqIdx++;
   if ($('seqCut').checked) for (const m in activeVoices) if (activeVoices[m].oneShot) releaseVoice(+m, 0.03);  // 이전 소리 끊기
   const src = ctx.createBufferSource();
-  src.buffer = clips[idx].buffer;
+  src.buffer = played(clips[idx]);
   src.playbackRate.value = $('seqPitch').checked ? Math.pow(2, (midi - 60) / 12) : 1;   // 기본은 원음 그대로
   const gain = ctx.createGain();
   src.connect(gain).connect(masterGain);
@@ -1613,7 +1746,7 @@ function seqNoteOn(midi) {
     if (activeVoices[midi] && activeVoices[midi].src === src) { delete activeVoices[midi]; setKeyUI(midi, false); }
   };
   setKeyUI(midi, true);
-  held.add(midi); recNote('on', midi, idx); gameHit(midi);
+  held.add(midi); recNote('on', midi, sets.slice(0, setIdx).reduce((n, l) => n + l.length, 0) + idx); gameHit(midi);
   renderChips();
 }
 renderClips();
@@ -1944,7 +2077,7 @@ function encode(buf) {                    // 16kHz 모노 16비트, 최대 8초
 async function shareSounds() {
   if (sending || !jamMe || !peers.size) return;
   sending = true;
-  const list = seqMode ? clips.slice(0, 32).map((c, i) => [i + 1, c.buffer, 60])
+  const list = seqMode ? sets.flat().slice(0, 32).map((c, i) => [i + 1, played(c), 60])
     : $('soundSel').value === 'mine' && customBuffer ? [[0, customBuffer, customRoot]] : [];
   for (const [slot, buf, root] of list) {
     if (sent[slot] && sent[slot][0] === buf && sent[slot][1] === root) continue;
@@ -2173,9 +2306,9 @@ new MutationObserver(() => { if (!$('jamBox').classList.contains('in')) { setCha
   .observe($('jamBox'), { attributes: true, attributeFilter: ['class'] });
 // 순서 모드의 "내 소리"는 저장된 소리 조각을 뜻하므로, 조각이 있으면 있다고 표시한다
 function mineLabel() {
-  const opt = $('mineOpt'), has = seqMode ? clips.length > 0 : !!recordedBuffer;
+  const opt = $('mineOpt'), has = seqMode ? sets.some(l => l.length) : !!recordedBuffer;
   opt.disabled = !has;
-  opt.textContent = !has ? '내 소리 (아직 없음)' : seqMode ? `내 소리 (조각 ${clips.length}개)` : '내 소리';
+  opt.textContent = !has ? '내 소리 (아직 없음)' : seqMode ? `내 소리 (조각 ${sets.flat().length}개)` : '내 소리';
   if (seqMode) $('soundSel').value = 'mine';
 }
 
