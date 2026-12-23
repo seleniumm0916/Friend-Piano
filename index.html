@@ -1401,7 +1401,7 @@ function gameLoop() {
     const y = hitY - (n.t - t) / FALL * hitY, x = (n.midi - FIRST_MIDI) * laneW;
     if (y < -20 || y > H) continue;
     gx.fillStyle = n.miss ? '#555f6b' : isBlackKey(n.midi) ? '#f2a65a' : '#7fd1c7';
-    gx.globalAlpha = n.hit || y > hitY ? 0.35 : 1;          // 쳤거나 판정선을 지난 음은 반투명
+    gx.globalAlpha = n.hit ? 0.35 : 1;                        // 친 음만 반투명, 놓친 음은 그대로
     gx.fillRect(x + 2, y - 14, laneW - 4, 18);
     gx.fillStyle = '#10202e'; gx.fillText(midiToLabel[n.midi] || '', x + laneW / 2, y);
     gx.globalAlpha = 1;
@@ -2086,7 +2086,7 @@ function roomMsg(m) {
   if (m.t === 'joined') { roomCodeNow = m.room; }
   if (m.t === 'joined') { hostId = m.host; $('chatLog').textContent = ''; setTimeout(() => rmApply(m.metro)); return false; }
   if (m.t === 'bans') showBans(m.list);
-  else if (m.t === 'host') { hostId = m.id; renderPeers(); }
+  else if (m.t === 'host') { hostId = m.id; renderPeers(); songUI(); }
   else if (m.t === 'metro') rmApply(m.metro);
   else if (m.t === 'chat') {
     const line = document.createElement('div'), who = document.createElement('b');
@@ -2274,7 +2274,7 @@ function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 2) {
 for (const song of window.SONG_LIST || []) addSong(...song);
 const songBox = document.createElement('div');
 songBox.innerHTML = `<h3>합주곡</h3><div class="row"><select id="songSel" aria-label="곡"><option value="">자유 연주</option>${Object.entries(SONGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select>
-<button id="findBtn">🔍 곡 찾기</button><button id="pickBtn"></button><select id="partSel" aria-label="파트"></select><button id="readyBtn">준비</button></div>
+<button id="findBtn">🔍 곡 찾기</button><button id="pickBtn"></button><label>속도 <select id="speedSel" disabled>${[50, 60, 70, 80, 90, 100, 120].map(v => `<option value="${v}"${v === 100 ? ' selected' : ''}>${v}%</option>`).join('')}</select></label><select id="partSel" aria-label="파트"></select><button id="readyBtn">준비</button></div>
 <p class="sub" id="songInfo"></p><div id="suggests" class="row"></div><div id="guide" hidden><b id="guideText"></b><div id="vkb"></div></div>`;
 $('jamBox').insertBefore(songBox, $('jamPlayers'));
 let run = null, raf = 0;
@@ -2296,17 +2296,18 @@ $('partSel').onchange = () => jamSend({ t: 'part', part: +$('partSel').value });
 $('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
 const keyName = midi => midiToLabel[midi] || '';
 function stopGuide() { cancelAnimationFrame(raf); run = null; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
-function playSong(id, partNo = +$('partSel').value) {
+function playSong(id, partNo = +$('partSel').value, rate = 1) {
   const song = SONGS[id], part = song.parts[partNo] || song.parts[0], inst = part.inst;
   sfLoad(inst);
   stopGuide();
   $('modeSel').value = $('modeSel').options[0].value; $('modeSel').dispatchEvent(new Event('change'));
   $('soundSel').value = inst; $('soundSel').dispatchEvent(new Event('change'));
   let beat = 0;
-  const seq = part.notes.map(([midi, len]) => { const n = { midi, at: beat * 60 / song.bpm, dur: len * 60 / song.bpm }; beat += len; return n; }).filter(n => n.midi);
-  const t0 = performance.now() / 1000 + 3, end = beat * 60 / song.bpm;
+  const bpm = song.bpm * rate;
+  const seq = part.notes.map(([midi, len]) => { const n = { midi, at: beat * 60 / bpm, dur: len * 60 / bpm }; beat += len; return n; }).filter(n => n.midi);
+  const t0 = performance.now() / 1000 + 3, end = beat * 60 / bpm;
   const lanes = [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
-  run = { seq, lanes, t0, beat: 60 / song.bpm, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
+  run = { seq, lanes, t0, px: 200 * rate, beat: 60 / bpm, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
   guiding = true; drawVisual();
   $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${song.name}, ${part.label} 파트`;
   $('fall').scrollIntoView({ block: 'nearest' });
@@ -2341,16 +2342,16 @@ function frame() {
   for (const n of run.seq) {
     if (!n.done && now - n.at > 0.2) { n.done = true; n.missed = true; run.miss++; run.combo = 0; judge('MISS', '#ff6b7a'); }
     if (!n.done && !soon) soon = n;
-    const y = line - (n.at - now) * 200;             // 1초에 200px씩 내려온다
-    const h = Math.max(26, n.dur * 200 - 6);        // 블록 길이 = 음 길이
+    const y = line - (n.at - now) * run.px;          // 느리게 하면 내려오는 속도도 같이 느려진다
+    const h = Math.max(26, n.dur * run.px - 6);        // 블록 길이 = 음 길이
     if (y < 0 || y - h > H) continue;            // 친 음도 화면 밖으로 나갈 때까지 계속 그린다
     const x = left + run.lanes.indexOf(keyName(n.midi)) * w, top = y - h;
     g.fillStyle = HUE[n.midi % 12];
     if (n === soon) { g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(x + 4, top - 2, w - 10, h + 4); }
     if (top < line) { g.globalAlpha = 1; g.fillRect(x + 6, top, w - 14, Math.min(y, line) - top); }
-    if (y > line) { g.globalAlpha = 0.35; g.fillRect(x + 6, Math.max(top, line), w - 14, y - Math.max(top, line)); }   // 판정선에 닿은 부분
-    g.globalAlpha = y > line ? 0.5 : 1;
-    g.fillStyle = y > line ? '#fff' : '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
+    if (y > line) { g.globalAlpha = n.done && !n.missed ? 0.35 : 1; g.fillRect(x + 6, Math.max(top, line), w - 14, y - Math.max(top, line)); }   // 판정선에 닿은 부분
+    g.globalAlpha = 1;
+    g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
     if (h >= 50) g.fillText(SOL12[n.midi % 12], x + w / 2 - 1, y - 39);
     g.globalAlpha = 1;
   }
@@ -2370,20 +2371,21 @@ function finishRun() {
   $('fallResult').textContent = `결과: ${r.score}점, 정확도 ${acc}% (PERFECT ${r.perfect}, GOOD ${r.good}, MISS ${r.miss}, 최대 ${r.best}콤보)`;
   if (jamMe) jamSend({ t: 'score', score: r.score, acc });
 }
+$('speedSel').onchange = () => jamSend({ t: 'speed', v: +$('speedSel').value });
 $('pickBtn').onclick = () => jamSend({ t: hostId === jamMe ? 'pick' : 'suggest', id: $('songSel').value });
 $('readyBtn').onclick = () => { $('readyBtn').blur(); getCtx(); amReady = !amReady; jamSend({ t: 'ready', on: amReady, part: myPart() }); };
-function songUI() { $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong || (myPart() < 0 && freePart()); }
+function songUI() { $('speedSel').disabled = hostId !== jamMe; $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong || (myPart() < 0 && freePart()); }
 function songMsg(m) {
   if (m.t === 'song') {
     if (m.id !== curSong) { amReady = false; stopGuide(); $('songSel').value = m.id; }
-    curSong = m.id; taken = m.taken || []; if (!m.ready) amReady = false;
+    curSong = m.id; taken = m.taken || []; $('speedSel').value = m.speed || 100; if (!m.ready) amReady = false;
     renderParts();
     $('songInfo').textContent = m.id ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '자유 연주 중';
     songUI();
   } else if (m.t === 'suggest') {
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') { if (m.part >= 0) playSong(m.id, m.part); else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
+  } else if (m.t === 'play') { if (m.part >= 0) playSong(m.id, m.part, (m.speed || 100) / 100); else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }

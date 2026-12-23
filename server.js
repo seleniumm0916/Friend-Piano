@@ -38,7 +38,7 @@ const sendBans = r => {
   const host = r.players.get(r.host);
   if (host) send(host.ws, { t: 'bans', list: [...r.bans].map(([b, x]) => ({ b, name: x.name, ip: x.ip.split(/[.:]/).find(Boolean) + (x.ip.includes('.') ? '.XXX' : ':XXX') })) });
 };
-const songState = r => all(r, { t: 'song', id: r.song || '', ready: [...r.players.values()].filter(p => p.ready).length, total: r.players.size, taken: [...r.players].filter(([, p]) => p.part >= 0).map(([id, p]) => ({ id, name: p.name, part: p.part })) });
+const songState = r => all(r, { t: 'song', id: r.song || '', speed: r.speed || 100, ready: [...r.players.values()].filter(p => p.ready).length, total: r.players.size, taken: [...r.players].filter(([, p]) => p.part >= 0).map(([id, p]) => ({ id, name: p.name, part: p.part })) });
 const claim = (r, self, part) => {                  // 다른 사람이 고른 파트는 거절. -1은 선택 해제
   if (!Number.isInteger(part) || part < -1 || part > 7) return false;
   if (part >= 0 && [...r.players.values()].some(p => p !== self && p.part === part)) return false;
@@ -46,7 +46,7 @@ const claim = (r, self, part) => {                  // 다른 사람이 고른 �
 };
 const maybeStart = r => {                          // 모두 준비되면 시작
   if (!r.song || !r.players.size || ![...r.players.values()].every(p => p.ready)) return;
-  for (const p of r.players.values()) send(p.ws, { t: 'play', id: r.song, part: p.part });
+  for (const p of r.players.values()) send(p.ws, { t: 'play', id: r.song, part: p.part, speed: r.speed || 100 });
   for (const p of r.players.values()) p.ready = false;
   songState(r);
 };
@@ -131,6 +131,12 @@ wss.on('connection', (ws, req) => {
       if (room.host !== me.id) return;
       room.song = /^[a-z]{0,12}$/.test(m.id) ? m.id : '';
       for (const p of room.players.values()) { p.ready = false; p.part = -1; }
+      songState(room);
+    } else if (m.t === 'speed') {                          // 합주 속도(%)는 방장만 바꾼다
+      if (room.host === me.id && [50, 60, 70, 80, 90, 100, 120].includes(m.v)) {
+        room.speed = m.v;
+        for (const p of room.players.values()) p.ready = false;
+      }
       songState(room);
     } else if (m.t === 'suggest') {
       if (/^[a-z]{1,12}$/.test(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
