@@ -24,7 +24,7 @@ const server = http.createServer((req, res) => {          // 호스팅 서비스
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', ...cors });
   res.end('piano jam server ok');
 });
-const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });   // 메시지 1KB 초과는 거부
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });   // 메시지 16KB 초과는 거부
 
 server.on('upgrade', (req, socket, head) => {
   const origin = req.headers.origin;
@@ -38,12 +38,31 @@ const sendBans = r => {
   const host = r.players.get(r.host);
   if (host) send(host.ws, { t: 'bans', list: [...r.bans].map(([b, x]) => ({ b, name: x.name, ip: x.ip.split(/[.:]/).find(Boolean) + (x.ip.includes('.') ? '.XXX' : ':XXX') })) });
 };
-const songState = r => all(r, { t: 'song', id: r.song || '', ready: [...r.players.values()].filter(p => p.ready).length, total: r.players.size });
+const songState = r => all(r, { t: 'song', id: r.song || '', ready: [...r.players.values()].filter(p => p.ready).length, total: r.players.size, taken: [...r.players].filter(([, p]) => p.part >= 0).map(([id, p]) => ({ id, name: p.name, part: p.part })) });
+const claim = (r, self, part) => {                  // 다른 사람이 고른 파트는 거절. -1은 선택 해제
+  if (!Number.isInteger(part) || part < -1 || part > 7) return false;
+  if (part >= 0 && [...r.players.values()].some(p => p !== self && p.part === part)) return false;
+  self.part = part; return true;
+};
+const maybeStart = r => {                          // 모두 준비되면 시작
+  if (!r.song || !r.players.size || ![...r.players.values()].every(p => p.ready)) return;
+  for (const p of r.players.values()) send(p.ws, { t: 'play', id: r.song, part: p.part });
+  for (const p of r.players.values()) p.ready = false;
+  songState(r);
+};
 const metroState = r => ({ ...r.metro, elapsed: Date.now() - r.since });
 
+// x-forwarded-for의 앞부분은 접속자가 꾸밀 수 있다. Render는 앞단(Cloudflare)이 넣는 값을 쓴다
+function clientIp(req) {
+  const h = req.headers;
+  if (process.env.RENDER && h['cf-connecting-ip']) return String(h['cf-connecting-ip']);
+  if (process.env.TRUST_PROXY && h['x-forwarded-for']) return String(h['x-forwarded-for']).split(',').pop().trim();
+  return req.socket.remoteAddress || '';
+}
+
 wss.on('connection', (ws, req) => {
-  // Render 같은 프록시 뒤에서는 실제 접속 IP가 x-forwarded-for 맨 앞에 온다. 서버 메모리에만 둔다
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  // IP는 서버 메모리에만 둔다
+  const ip = clientIp(req);
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   let me = null, room = null, roomCode = '';
@@ -82,7 +101,7 @@ wss.on('connection', (ws, req) => {
     if ([...r.players.values()].some(p => p.name === name)) return fail('이미 사용 중인 닉네임입니다.');
     clearTimeout(r.timer);                                  // 새로고침으로 돌아온 경우 방 삭제 취소
     room = r; roomCode = code; me = { id: nextId++, name, cid };
-    r.players.set(me.id, { ws, name, cid, ip });
+    r.players.set(me.id, { ws, name, cid, ip, part: -1 });
     if (!r.host) r.host = me.id;                           // 처음 들어온 사람(만든 사람)이 방장
     send(ws, { t: 'joined', host: r.host, metro: metroState(r), id: me.id, room: code, title: r.title, type: r.type, players: [...r.players].filter(([id]) => id !== me.id).map(([id, p]) => ({ id, name: p.name })) });
     relay({ t: 'peer-join', id: me.id, name });
@@ -96,10 +115,13 @@ wss.on('connection', (ws, req) => {
   ws.on('message', raw => {
     const now = Date.now();
     tokens = Math.min(60, tokens + (now - last) * 0.06); last = now;
-    if (--tokens < 0) return;
+    tokens -= 1;
+    if (tokens < -120) { tokens = -120; return; }
     let m;
     try { m = JSON.parse(raw); } catch (e) { return; }
     if (!m || typeof m.t !== 'string') return;
+    // 한도를 넘어도 '건반 뗌'과 '페달 뗌'은 전달해야 소리가 계속 남지 않는다
+    if (tokens < 0 && !((m.t === 'note' && m.k === 'off') || (m.t === 'pedal' && !m.on))) return;
     if (!me) { if (m.t === 'join') join(m); return; }
     if (!room.players.has(me.id)) return;                   // 내보낸 사람의 남은 메시지는 무시
     if (m.t === 'chat') {
@@ -108,19 +130,19 @@ wss.on('connection', (ws, req) => {
     } else if (m.t === 'pick') {
       if (room.host !== me.id) return;
       room.song = /^[a-z]{0,12}$/.test(m.id) ? m.id : '';
-      for (const p of room.players.values()) p.ready = false;
+      for (const p of room.players.values()) { p.ready = false; p.part = -1; }
       songState(room);
     } else if (m.t === 'suggest') {
       if (/^[a-z]{1,12}$/.test(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
+    } else if (m.t === 'part') {
+      const self = room.players.get(me.id);
+      if (room.song && claim(room, self, m.part)) self.ready = false;
+      songState(room);                                      // 거절돼도 최신 상태를 다시 알려준다
     } else if (m.t === 'ready') {
       const self = room.players.get(me.id);
-      self.ready = !!m.on && !!room.song; self.part = Number.isInteger(m.part) && m.part >= 0 && m.part < 8 ? m.part : 0;
+      self.ready = !!m.on && !!room.song && claim(room, self, m.part);
       songState(room);
-      if (room.song && [...room.players.values()].every(p => p.ready)) {
-        all(room, { t: 'play', id: room.song });
-        for (const p of room.players.values()) p.ready = false;
-        songState(room);
-      }
+      maybeStart(room);
     } else if (m.t === 'count') {
       if (room.host === me.id) all(room, { t: 'count' });
     } else if (m.t === 'react') {
@@ -152,7 +174,7 @@ wss.on('connection', (ws, req) => {
       const midi = Number.isInteger(m.m) ? m.m : -1;
       const clip = Number.isInteger(m.c) ? m.c : undefined;
       if (!k || midi < 0 || midi > 127 || (clip !== undefined && (clip < 0 || clip > 31))) return;
-      relay({ t: 'note', id: me.id, k, m: midi, c: clip, p: !!m.p, rv: +m.rv || 0, len: +m.len || 0, rel: +m.rel || 0, loop: !!m.loop, v: Math.min(1, Math.max(0, Number(m.v ?? 0.7) || 0)), i: clean(m.i, 12) });
+      relay({ t: 'note', id: me.id, k, m: midi, c: clip, p: !!m.p, rv: +m.rv || 0, len: +m.len || 0, rel: +m.rel || 0, loop: !!m.loop, v: Math.min(1.4, Math.max(0, Number(m.v ?? 0.7) || 0)), i: clean(m.i, 12) });
     } else if (m.t === 'smp') {                            // 녹음한 소리 조각 전달
       const ok = [m.s, m.r, m.i, m.n].every(Number.isInteger) && m.s >= 0 && m.s <= 32 && m.r >= 0 && m.r <= 127 && m.n <= 32 && m.i >= 0 && m.i < m.n;
       if (ok && typeof m.d === 'string' && m.d.length <= 12000) relay({ t: 'smp', id: me.id, s: m.s, r: m.r, i: m.i, n: m.n, d: m.d });
@@ -165,6 +187,8 @@ wss.on('connection', (ws, req) => {
     if (!room) return;
     room.players.delete(me.id);
     relay({ t: 'leave', id: me.id });
+    songState(room);                                        // 나간 사람의 파트를 비운다
+    maybeStart(room);
     if (room.host === me.id) {
       room.old = { cid: me.cid, until: Date.now() + 30000 };
       room.host = room.players.size ? room.players.keys().next().value : 0;

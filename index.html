@@ -273,7 +273,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
         </select>
       </label>
       <label><span>볼륨</span>
-        <input type="range" id="volume" min="0" max="1" step="0.01" value="0.7">
+        <input type="range" id="volume" min="0" max="1.4" step="0.01" value="0.7">
       </label>
       <label><span>음 길이 <b id="lenVal">끝까지</b></span>
         <input type="range" id="len" min="0.2" max="5" step="0.1" value="5">
@@ -399,6 +399,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </details>
 </main>
 
+<script src="songs.js"></script>
 <script>
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
@@ -427,6 +428,11 @@ const canvas = $('wave'), g2d = canvas.getContext('2d');
 function setStatus(msg, isErr = false) { statusEl.textContent = msg; statusEl.className = isErr ? 'err' : ''; }
 function midiName(m) { return NOTE_NAMES[m % 12] + (Math.floor(m / 12) - 1); }
 
+function limiter(ctx) {           // 볼륨을 키워도 소리가 깨지지 않게 큰 부분만 눌러준다
+  const c = ctx.createDynamicsCompressor();
+  c.threshold.value = -3; c.knee.value = 0; c.ratio.value = 20; c.attack.value = 0.003; c.release.value = 0.1;
+  c.connect(ctx.destination); return c;
+}
 function getCtx() {
   if (!audioCtx) {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -434,7 +440,7 @@ function getCtx() {
     masterGain.gain.value = parseFloat($('volume').value);
     outBus = audioCtx.createGain();                 // 전체 볼륨: 마지막에 모두에게 적용
     outBus.gain.value = totalVol();
-    outBus.connect(audioCtx.destination);
+    outBus.connect(limiter(audioCtx));
     const rv = makeReverb(audioCtx, outBus, parseFloat($('reverb').value));
     mixIn = rv.input;                               // 친구 소리는 내 볼륨을 거치지 않고 여기로
     reverbWet = rv.wet;
@@ -1108,7 +1114,7 @@ async function renderTake(tk) {
   const off = new OfflineAudioContext(2, Math.ceil((tk.duration + takeTail(tk) + 0.2 + (tk.reverb ? 2 : 0)) * sr), sr);
   const out = off.createGain();
   out.gain.value = tk.volume;
-  out.connect(makeReverb(off, off.destination, tk.reverb || 0).input);
+  out.connect(makeReverb(off, limiter(off), tk.reverb || 0).input);
   scheduleTake(off, out, tk, 0);
   return off.startRendering();
 }
@@ -1984,16 +1990,18 @@ function slider(text, max, value, onInput) {
 const settings = document.createElement('details');
 settings.innerHTML = '<summary>설정</summary><div></div><div></div>';
 var [basic, friends] = settings.querySelectorAll('div');
-basic.appendChild(slider('전체 볼륨', 1, totalVol(), v => { store.set('totalVol', v); if (outBus) outBus.gain.value = v; }));
+basic.appendChild(slider('전체 볼륨', 2, totalVol(), v => { store.set('totalVol', v); if (outBus) outBus.gain.value = v; }));
 const myVol = $('volume').closest('label');
 myVol.querySelector('span').textContent = '내 볼륨';
 myVol.className = 'vol';
+try { const v = parseFloat(localStorage.getItem('myVol')); if (Number.isFinite(v)) $('volume').value = v; } catch (e) { /* 저장소 없음 */ }
+$('volume').addEventListener('input', () => store.set('myVol', $('volume').value));
 basic.appendChild(myVol);
 document.querySelector('main').insertBefore(settings, document.querySelector('main section'));
 function friendRows() {
   if (!friends) return;
   peers.forEach(p => {
-    p.row = p.row || slider(`${p.name} 볼륨`, 1.5, p.mix = 1, v => { p.mix = v; if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
+    p.row = p.row || slider(`${p.name} 볼륨`, 2, p.mix = 1, v => { p.mix = v; if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
     
   });
   [...friends.children].forEach(c => { if (![...peers.values()].some(p => p.row === c)) c.remove(); });
@@ -2232,7 +2240,7 @@ function clickOut(ctx) {          // 방 메트로놈은 녹음되는 길(outBus
 // ===== 파트별 합주곡 =====  음:박  (드럼: 48 킥, 50 스네어, 52 하이햇)
 // 악보: 음이름(c~b), '#', 위/아래 옥타브(' ,), 박 길이(생략=1), '-'는 쉼표
 const INST = { piano: '피아노', violin: '바이올린', cello: '첼로', flute: '플루트', clarinet: '클라리넷', trumpet: '트럼펫', alto_sax: '색소폰',
-  guitar: '기타', bass: '베이스', marimba: '마림바', xylophone: '실로폰', harp: '하프', accordion: '아코디언', strings: '현악 합주', drums: '드럼' };
+  guitar: '기타', bass: '베이스', marimba: '마림바', xylophone: '실로폰', harp: '하프', accordion: '아코디언', organ: '오르간', celesta: '첼레스타', glock: '글로켄슈필', tubular: '튜블러 벨', horn: '호른', trombone: '트롬본', tuba: '튜바', tenorsax: '테너 색소폰', recorder: '리코더', ocarina: '오카리나', harmonica: '하모니카', banjo: '밴조', eguitar: '일렉 기타', ebass: '일렉 베이스', choir: '합창', strings: '현악 합주', drums: '드럼' };
 const parseMel = str => str.trim().split(/\s+/).map(t => {
   const [, n, sharp, oct, len] = t.match(/^([a-g-])(#?)([',]?)([\d.]*)$/);
   let midi = n === '-' ? null : 60 + { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[n] + (sharp ? 1 : 0) + (oct === "'" ? 12 : oct === ',' ? -12 : 0);
@@ -2262,33 +2270,28 @@ function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 2) {
   song.level = Math.min(3, Math.max(1, Math.round(parseMel(mel).filter(n => n[0]).length / (song.sec / rep) * 1.3)));
   SONGS[id] = song;
 }
-addSong('star', '작은 별', '동요', 100, 2, 'violin:mel piano:arp', 'C C F C F C G C C F C G C F C G C C F C F C G C', "c c g g a a g2 f f e e d d c2 g g f f e e d2 g g f f e e d2 c c g g a a g2 f f e e d d c2");
-addSong('mary', '떴다 떴다 비행기', '동요', 105, 4, 'xylophone:mel guitar:arp bass:bass', 'C C G C C C G C', "e d c d e e e2 d d d2 e g g2 e d c d e e e e d d e d c4");
-addSong('butterfly', '나비야', '동요', 110, 4, 'flute:mel marimba:arp bass:bass drums:drum', 'C G C C C G C C', "g e e2 f d d2 c d e f g g g2 g e e e f d d2 c e g g e e e2");
-addSong('frere', '동네 한 바퀴', '동요', 110, 4, 'clarinet:mel flute:harm guitar:arp', 'C', "c d e c c d e c e f g2 e f g2 g.5 a.5 g.5 f.5 e c g.5 a.5 g.5 f.5 e c c g, c2 c g, c2");
-addSong('london', '런던 다리', '동요', 110, 4, 'accordion:mel bass:bass drums:drum', 'C C G C', "g1.5 a.5 g f e f g2 d e f2 e f g2 g1.5 a.5 g f e f g2 d2 g2 e c3");
-addSong('row', '노를 저어라', '동요', 100, 3, 'trumpet:mel marimba:arp', 'C', "c1.5 c1.5 c d.5 e1.5 e d.5 e f.5 g3 c'.5 c'.5 c'.5 g.5 g.5 g.5 e.5 e.5 e.5 c.5 c.5 c.5 g f.5 e d.5 c3");
-addSong('ode', '환희의 송가', '클래식', 108, 4, 'violin:mel flute:harm cello:bass piano:arp trumpet:harm drums:drum', 'C G C G C G C C G C G C C G C C', "e e f g g f e d c c d e e1.5 d.5 d2 e e f g g f e d c c d e d1.5 c.5 c2 d d e c d e.5 f.5 e c d e.5 f.5 e d c d g,2 e e f g g f e d c c d e d1.5 c.5 c2");
-addSong('canon', '캐논 (쉬운 편곡)', '클래식', 80, 2, 'violin:mel strings:harm cello:bass harp:arp', 'C G Am Em F C F G', "e2 d2 c2 b,2 a,2 g,2 a,2 b,2 c' b a g f e f g e g c' b a c' b g");
-addSong('jingle', '징글벨 (전곡)', '캐럴', 130, 4, 'trumpet:mel xylophone:harm bass:bass piano:arp drums:drum', 'C C C F F G G C C C C F F G G C C C C C F C G G C C C C F C G C',
-  "g, e d c g,3 g,.5 g,.5 g, e d c a,4 a, f e d b,4 g g f d e4 g, e d c g,4 g, e d c a,3 a, a, f e d g g g g a g f d c2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 e d d e d2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 g g f d c4", 1);
-addSong('wish', '위 위시 유 어 메리 크리스마스 (전곡)', '캐럴', 120, 3, 'violin:mel flute:harm cello:bass accordion:arp', 'C C F Dm G Em Am F C',
-  "-2 g, c c.5 d.5 c.5 b,.5 a, a, a, d d.5 e.5 d.5 c.5 b, g, g, e e.5 f.5 e.5 d.5 c a, g,.5 g,.5 a, d b, c2 g, c c c b,2 b, c b, a, g,2 d e d c g g, g,.5 g,.5 a, d b, c2 g, c c.5 d.5 c.5 b,.5 a, a, a, d d.5 e.5 d.5 c.5 b, g, g, e e.5 f.5 e.5 d.5 c a, g,.5 g,.5 a, d b, c3", 1);
-addSong('deck', '덱 더 홀스 (전곡)', '캐럴', 120, 4, 'clarinet:mel trumpet:harm bass:bass guitar:arp drums:drum', 'C C G C C C G C G C Dm G C C G C',
-  "g1.5 f.5 e d c d e c d.5 e.5 f.5 d.5 e1.5 d.5 c b, c2 g1.5 f.5 e d c d e c d.5 e.5 f.5 d.5 e1.5 d.5 c b, c2 d1.5 e.5 f d e1.5 f.5 g d e.5 f#.5 g a.5 b.5 c' b a g2 g1.5 f.5 e d c d e c a.5 a.5 a.5 a.5 g1.5 f.5 e d c2", 1);
-addSong('joy', '기쁘다 구주 오셨네 (전곡)', '캐럴', 100, 4, 'trumpet:mel strings:harm cello:bass harp:arp', 'C G C G C F G C C C C G C G F C',
-  "c' b.75 a.25 g1.5 f.5 e d c2 g.5 a1.5 a.5 b1.5 b.5 c'3 c'.5 c'.5 b.5 a.5 g.5 g.75 f.25 e.5 c'.5 c'.5 b.5 a.5 g.5 g.75 f.25 e.5 e.5 e.5 e.5 e.5 e.25 f.25 g1.5 f.25 e.25 d.5 d.5 d.5 d.25 e.25 f1.5 e.25 d.25 c.5 c' a.5 g.75 f.25 e.5 f.5 e d c2", 1);
-addSong('silent', '고요한 밤', '캐럴', 90, 3, 'flute:mel strings:harm harp:arp', 'C C C C G G C C F F C C F F C C G G C C C G C C', "g1.5 a.5 g e3 g1.5 a.5 g e3 d'2 d' b3 c'2 c' g3 a2 a c'1.5 b.5 a g1.5 a.5 g e3 a2 a c'1.5 b.5 a g1.5 a.5 g e3 d'2 d' f'1.5 d'.5 b c'3 e'3 c'1.5 g.5 e g1.5 f.5 d c3");
-addSong('saints', '성자의 행진', '민요', 120, 4, 'trumpet:mel alto_sax:harm clarinet:harm guitar:arp bass:bass drums:drum', 'C C C C C C C G C C F F C G C C', "- c e f g4 - c e f g4 - c e f g2 e2 c2 e2 d4 - e e d c3 c e2 g g g f3 - e f g2 e2 c2 d2 c4");
-addSong('grace', '어메이징 그레이스', '민요', 85, 3, 'alto_sax:mel accordion:harm cello:bass', 'C C C F C C C G G C C F C C G C C', "-2 g, c2 e.5 c.5 e2 d c2 a, g,2 g, c2 e.5 c.5 e2 d g3 -2 e g2 e.5 c.5 e2 d c2 a, g,2 g, c2 e.5 c.5 e2 d c3");
-addSong('birthday', '생일 축하합니다', '기타', 95, 3, 'piano:mel guitar:arp bass:bass', 'C C G G C C F C C', "-2 g,.75 g,.25 a, g, c b,2 g,.75 g,.25 a, g, d c2 g,.75 g,.25 g e c b, a, f.75 f.25 e c d c2");
+for (const song of window.SONG_LIST || []) addSong(...song);
 const songBox = document.createElement('div');
 songBox.innerHTML = `<h3>합주곡</h3><div class="row"><select id="songSel" aria-label="곡"><option value="">자유 연주</option>${Object.entries(SONGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select>
 <button id="findBtn">🔍 곡 찾기</button><button id="pickBtn"></button><select id="partSel" aria-label="파트"></select><button id="readyBtn">준비</button></div>
 <p class="sub" id="songInfo"></p><div id="suggests" class="row"></div><div id="guide" hidden><b id="guideText"></b><div id="vkb"></div></div>`;
 $('jamBox').insertBefore(songBox, $('jamPlayers'));
 let run = null, raf = 0;
-let curSong = '', amReady = false, guideTimer = null;
+let curSong = '', amReady = false, guideTimer = null, taken = [];
+const myPart = () => { const x = taken.find(t => t.id === jamMe); return x ? x.part : -1; };
+const freePart = () => !!SONGS[curSong] && SONGS[curSong].parts.some((p, i) => !taken.some(t => t.part === i));
+function renderParts() {
+  const sel = $('partSel'), parts = SONGS[curSong] ? SONGS[curSong].parts : [];
+  sel.textContent = '';
+  if (!parts.length) return;
+  sel.add(new Option(freePart() || myPart() >= 0 ? '파트 선택' : '관람 (남은 파트 없음)', -1));
+  parts.forEach((p, i) => {
+    const other = taken.find(t => t.part === i && t.id !== jamMe), o = new Option(other ? `${p.label} - ${other.name} 선택` : p.label, i);
+    o.disabled = !!other; sel.add(o);
+  });
+  sel.value = myPart();
+}
+$('partSel').onchange = () => jamSend({ t: 'part', part: +$('partSel').value });
 $('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
 const keyName = midi => midiToLabel[midi] || '';
 function stopGuide() { cancelAnimationFrame(raf); run = null; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
@@ -2359,18 +2362,19 @@ function finishRun() {
   if (jamMe) jamSend({ t: 'score', score: r.score, acc });
 }
 $('pickBtn').onclick = () => jamSend({ t: hostId === jamMe ? 'pick' : 'suggest', id: $('songSel').value });
-$('readyBtn').onclick = () => { $('readyBtn').blur(); getCtx(); amReady = !amReady; jamSend({ t: 'ready', on: amReady, part: +$('partSel').value }); };
-function songUI() { $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong; }
+$('readyBtn').onclick = () => { $('readyBtn').blur(); getCtx(); amReady = !amReady; jamSend({ t: 'ready', on: amReady, part: myPart() }); };
+function songUI() { $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong || (myPart() < 0 && freePart()); }
 function songMsg(m) {
   if (m.t === 'song') {
-    if (m.id !== curSong) { amReady = false; stopGuide(); $('songSel').value = m.id; fillParts($('partSel'), m.id); }
-    curSong = m.id; if (!m.ready) amReady = false;
+    if (m.id !== curSong) { amReady = false; stopGuide(); $('songSel').value = m.id; }
+    curSong = m.id; taken = m.taken || []; if (!m.ready) amReady = false;
+    renderParts();
     $('songInfo').textContent = m.id ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '자유 연주 중';
     songUI();
   } else if (m.t === 'suggest') {
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') playSong(m.id);
+  } else if (m.t === 'play') { if (m.part >= 0) playSong(m.id, m.part); else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }
@@ -2489,7 +2493,8 @@ function drawRings(now) {
 
 // ===== 실제 악기 음원: FluidR3 GM (CC BY 3.0, gleitz/midi-js-soundfonts). 3반음마다 받아서 가까운 음을 쓴다 =====
 const SF = { piano: 'acoustic_grand_piano', violin: 'violin', cello: 'cello', strings: 'string_ensemble_1', flute: 'flute', clarinet: 'clarinet', trumpet: 'trumpet',
-  alto_sax: 'alto_sax', guitar: 'acoustic_guitar_nylon', bass: 'acoustic_bass', marimba: 'marimba', xylophone: 'xylophone', harp: 'orchestral_harp', accordion: 'accordion' };
+  alto_sax: 'alto_sax', guitar: 'acoustic_guitar_nylon', bass: 'acoustic_bass', marimba: 'marimba', xylophone: 'xylophone', harp: 'orchestral_harp', accordion: 'accordion',
+  organ: 'church_organ', celesta: 'celesta', glock: 'glockenspiel', tubular: 'tubular_bells', horn: 'french_horn', trombone: 'trombone', tuba: 'tuba', tenorsax: 'tenor_sax', recorder: 'recorder', ocarina: 'ocarina', harmonica: 'harmonica', banjo: 'banjo', eguitar: 'electric_guitar_clean', ebass: 'electric_bass_finger', choir: 'choir_aahs' };
 const sfBank = {};
 for (const [id, name] of Object.entries(INST)) {
   if (id === 'drums' || $('soundSel').querySelector(`option[value="${id}"]`)) continue;
@@ -2527,7 +2532,7 @@ find.innerHTML = `<div class="row"><input type="text" id="fq" placeholder="곡 �
 document.body.appendChild(find);
 let cat = '전체', soloMode = false;
 for (const c of cats) { const b = document.createElement('button'); b.textContent = c; b.onclick = () => { cat = c; showSongs(); }; $('fCats').appendChild(b); }
-function fillParts(sel, id) { const keep = sel.selectedIndex; sel.innerHTML = opts((SONGS[id] ? SONGS[id].parts : []).map((p, i) => [i, p.label])); if (keep > 0 && keep < sel.options.length) sel.selectedIndex = keep; }
+function fillParts(sel, id) { if (sel.id === 'partSel') return renderParts(); const keep = sel.selectedIndex; sel.innerHTML = opts((SONGS[id] ? SONGS[id].parts : []).map((p, i) => [i, p.label])); if (keep > 0 && keep < sel.options.length) sel.selectedIndex = keep; }
 function showSongs() {
   [...$('fCats').children].forEach(b => b.classList.toggle('on', b.textContent === cat));
   const q = $('fq').value.trim(), n = +$('fn').value, inst = $('fi').value, sort = $('fs').value;
