@@ -71,7 +71,7 @@
   #gameCv { height: auto; aspect-ratio: 1160 / 420; background: #16212e; border: none; margin: 10px 0 0; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; min-height: 2.2em; align-items: center; color: var(--sub); }
   .chip { padding: 6px 16px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-weight: 600; color: var(--ink); }
-  .chip.next { background: var(--wave); border-color: var(--wave); color: #fff; }
+  .chip.now { background: var(--wave); border-color: var(--wave); color: #fff; }
   #clipList { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
   #clipList li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
   #clipList button { padding: 4px 10px; }
@@ -201,10 +201,43 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   .setbar button { border:3px solid var(--c); font-weight:700; }
   .setbar button[aria-pressed=true] { background:var(--c); color:#fff; }
   #pianoWrap.seq { border-top:8px solid var(--set); }
-  #seqChips .chip.next { outline:3px solid var(--set); }
+  #seqChips .chip.now { background:var(--set); border-color:var(--set); outline:3px solid var(--set); }
   #setFlash { position:fixed; left:50%; top:30%; transform:translateX(-50%); padding:14px 30px; border-radius:10px; color:#fff; font-size:2rem; font-weight:700; pointer-events:none; z-index:50; }
   .fx { display:inline-flex; gap:4px; align-items:center; font-size:.85rem; }
   .fx input { width:90px; }
+  label.fx, label:has(> input[type=checkbox]) { flex-direction:row; align-items:center; gap:6px; }
+  label.vol { flex-direction:row; }
+  /* 참가자 카드: 이름·볼륨·버튼을 한 줄에, 작은 건반은 그 아래 */
+  #jamPlayers { gap:5px; margin:6px 0; }
+  #jamPlayers .card { display:grid; grid-template-columns:minmax(0, 11em) minmax(0, 1fr); align-items:center; gap:3px 10px; padding:4px 8px; border-radius:7px; }
+  #jamPlayers .who { grid-area:1 / 1; font-size:.92rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #jamPlayers .foot { grid-area:1 / 2; margin:0; gap:6px; flex-wrap:nowrap; }
+  #jamPlayers .mini { grid-area:2 / 1 / 3 / 3; height:26px; }
+  #jamPlayers .vol { min-width:0; gap:6px; flex-wrap:nowrap; }
+  #jamPlayers .vol::before { content:'🔊'; }
+  #jamPlayers .vol span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }   /* 화면 낭독기에는 남긴다 */
+  #jamPlayers .vol input { min-width:50px; max-width:none; }
+  #jamPlayers .vol b { width:3em; text-align:right; }
+  #jamPlayers .admin { flex-wrap:nowrap; gap:4px; }
+  #jamPlayers .admin button { padding:2px 8px; min-height:0; font-size:.82rem; white-space:nowrap; }
+  #jamBox { padding:10px 12px; }
+  #jamBox h3 { margin:10px 0 4px; font-size:1rem; }
+  #jamBox .row { gap:6px; margin-bottom:4px; }
+  #jamBox .row label { flex-direction:row; align-items:center; gap:5px; }
+  #jamBox .row > button, #jamBox .row select { padding:5px 10px; }
+  #jamBox p.sub { margin:4px 0; }
+  @media (max-width:760px) { #jamPlayers .card { grid-template-columns:minmax(0, 6.5em) minmax(0, 1fr); } #jamPlayers .card:has(.admin:not([hidden])) .vol b { display:none; } #jamPlayers .admin button { padding:2px 6px; min-height:32px; } #jamPlayers .admin { flex:none; } }
+  /* 내 소리 만들기: 두 열 아래에 넓게. 왼쪽은 녹음, 오른쪽은 나누기, 조각은 여러 칸 */
+  #maker { margin-top:16px; }
+  #maker > div.mk > * { min-width:0; }
+  #clipList { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 345px), 1fr)); gap:8px; max-height:min(60vh, 520px); overflow:auto; }
+  #clipList li { align-content:start; }
+  #clipList .tkname { flex:1 1 70px; white-space:nowrap; }
+  #clipList input[type=text] { width:84px !important; }
+  #clipList .fx { flex:1 1 90px; }
+  #clipList .fx input { flex:1; width:40px; min-width:0; }
+  #clipList .fx b { width:2.4em; }
+  @media (min-width: 1100px) { #maker > div.mk { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:0 28px; align-items:start; } #maker hr { display:none; } }
 </style>
 </head>
 <body>
@@ -283,7 +316,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
         </select>
       </label>
       <label><span>볼륨</span>
-        <input type="range" id="volume" min="0" max="1.4" step="0.01" value="0.7">
+        <input type="range" id="volume" min="0" max="1.4" step="0.01" value="0.7" autocomplete="off">
       </label>
       <label><span>음 길이 <b id="lenVal">끝까지</b></span>
         <input type="range" id="len" min="0.2" max="5" step="0.1" value="5">
@@ -322,7 +355,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   <section>
     <div class="setbar" id="setBarPlay" hidden></div>
     <div id="pianoWrap"><div id="piano"></div></div>
-    <p class="hint">마우스·터치·키보드로 연주합니다. 아래 줄 Z~/ 는 C3부터, 윗줄 Q~P 는 C4부터입니다. Shift를 누르고 있으면 건반에서 손을 떼도 소리가 이어집니다.</p>
+    <p class="hint">마우스·터치·키보드로 연주합니다. 아래 줄 Z~/ 는 C3부터, 윗줄 Q~P 는 C4부터입니다. ␣ 표시가 있는 높은 건반은 Space를 누른 채 그 글자를 칩니다. Shift를 누르고 있으면 건반에서 손을 떼도 소리가 이어집니다.</p>
   </section>
 
   <section>
@@ -397,7 +430,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 
     <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
     <b>순서 모드용 소리 조각</b>
-    <p class="sub">"안, 녕, 하, 세, 요"처럼 글자 사이를 살짝 끊어서 한 번에 녹음한 뒤, 조용한 구간으로 자동으로 나눕니다. 위의 시작·끝 지점으로 나눌 범위를 먼저 정하세요.</p>
+    <p class="sub">"안, 녕, 하, 세, 요"처럼 글자 사이를 살짝 끊어서 한 번에 녹음한 뒤, 조용한 구간으로 자동으로 나눕니다. 파형 아래의 시작·끝 지점으로 나눌 범위를 먼저 정하세요.</p>
     <div class="opts" style="margin-top:8px">
       <label><span>무음 기준 (클수록 더 많이 무음)</span><input type="range" id="silTh" min="1" max="40" value="8"></label>
       <label><span>이 길이 이상 조용하면 나눔</span><input type="range" id="silLen" min="0.05" max="0.6" step="0.01" value="0.15"></label>
@@ -629,24 +662,27 @@ const kits = {
 let curKit = null;                                       // 지금 고른 소리가 키트면 그 이름
 const kitBufs = key => kits[key].bufs || (kits[key].bufs = kits[key].sounds.map(s => s[1]()));
 function kitNoteOn(midi) {
-  const kit = kits[curKit], idx = KEY_MAP[midi % 12], ctx = getCtx();
+  const kit = kits[curKit], idx = kit.custom ? kit.map[midi] : KEY_MAP[midi % 12], ctx = getCtx();
+  sustained.delete(midi);
   if (kit.choke && idx === kit.choke[0]) for (const m in activeVoices) if (activeVoices[m].ci === kit.choke[1]) releaseVoice(+m, 0.03);
   const src = ctx.createBufferSource(), gain = ctx.createGain();
   src.buffer = kitBufs(curKit)[idx];
   src.connect(gain).connect(masterGain);
   src.start();
   if (activeVoices[midi] && !activeVoices[midi].oneShot) releaseVoice(midi, 0.03);
-  activeVoices[midi] = { src, gain, oneShot: true, ci: idx };
+  activeVoices[midi] = { src, gain, oneShot: !kit.hold, ci: idx };
   src.onended = () => { if (activeVoices[midi] && activeVoices[midi].src === src) { delete activeVoices[midi]; setKeyUI(midi, false); } };
   setKeyUI(midi, true);
   held.add(midi); recNote('on', midi, idx); gameHit(midi);   // 몇 번째 소리였는지 같이 기록 → 녹음 재생·내보내기에서도 같은 소리
 }
 
 
+const baseSound = () => { const v = $('soundSel').value; return kits[v] && kits[v].custom ? kits[v].base : v; };   // 내 악기는 빈 건반에서 나는 바탕 소리
 function applySound() {
-  const v = $('soundSel').value;
+  let v = $('soundSel').value;
   curKit = kits[v] ? v : null;
   if (curKit) setStatus(kits[curKit].help);
+  v = baseSound();
   autoLoop = sustainedPresets.has(v);        // 오르간·플루트 등은 누르는 동안 자동 반복
   if (v === 'mine' && customBuffer) { playBuffer = customBuffer; rootMidi = customRoot; }
   else { playBuffer = presets[v] || presets.piano; rootMidi = presetRoot[v] || 60; }
@@ -959,8 +995,9 @@ function setKeyUI(midi, on) {
 
 function noteOn(midi) {
   if (seqMode) return seqNoteOn(midi);
-  if (curKit) return kitNoteOn(midi);
-  sfPick($('soundSel').value, midi);
+  if (curKit && (!kits[curKit].custom || midi in kits[curKit].map)) return kitNoteOn(midi);
+  if (curKit && !kits[curKit].base) return;                 // 소리를 지정하지 않은 건반
+  sfPick(baseSound(), midi);
   if (!playBuffer) return;
   if (activeVoices[midi]) {
     if (sustained.has(midi)) { sustained.delete(midi); releaseVoice(midi, 0.03); } // 페달로 울리던 같은 음을 다시 침
@@ -1012,12 +1049,13 @@ function releaseVoice(midi, relOverride) {
 function stopAllVoices() {
   for (const m of [...held]) recNote('off', m);     // 녹음 중이면 손 뗀 시점도 기록
   for (const m in activeVoices) releaseVoice(+m, 0.08);
-  sustained.clear(); held.clear();
+  sustained.clear(); held.clear(); seqClear();
 }
 
 // 건반에서 손을 뗐을 때: 페달이 눌려 있으면 소리를 유지
 function noteOff(midi) {
   if (held.delete(midi)) recNote('off', midi);   // 소리가 이미 끝났어도 손 뗀 시점은 기록
+  if (seqNow && seqNow.midi === midi && seqNow.ended) seqClear();
   if (!activeVoices[midi]) return;
   if (activeVoices[midi].oneShot) return;   // 순서 모드 소리는 손을 떼도 끝까지 재생
   if (pedalDown) { sustained.add(midi); return; }
@@ -1058,7 +1096,7 @@ function makeVoice(ctx, dest, snap, midi, when, clip) {
   src.connect(g).connect(dest);
   src.start(when);
   if (lenEnd < Infinity) src.stop(lenEnd + snap.rel + 0.02);
-  return { src, g, when, lenEnd, oneShot: !!clip };
+  return { src, g, when, lenEnd, oneShot: !!clip && !snap.hold };
 }
 function endVoice(v, at, rel) {
   if (!v || at >= v.lenEnd) return;        // 길이 제한으로 이미 사라지는 중
@@ -1234,6 +1272,7 @@ function beginTake() {
   // 녹음 시작 시점의 소리 설정을 저장해 두면 나중에 설정을 바꿔도 같은 소리로 재생된다
   takeSnap = seqMode
     ? { src: 'seq', buffer: null, clips: sets.flat().map(played), clipNames: sets.flat().map(c => c.name), cutPrev: $('seqCut').checked, pitch: $('seqPitch').checked, root: 60, len: MAX_LEN, rel: parseFloat($('release').value), loop: false }
+    : curKit && kits[curKit].custom ? { src: curKit, base: kits[curKit].base, hold: kits[curKit].hold, buffer: kits[curKit].base ? playBuffer : presets.piano, clips: kitBufs(curKit).slice(), clipNames: kits[curKit].sounds.map(x => x[0]), cutPrev: false, pitch: false, root: rootMidi, len: parseFloat($('len').value), rel: parseFloat($('release').value), loop: autoLoop }
     : curKit ? { src: curKit, buffer: null, clips: kitBufs(curKit), clipNames: kits[curKit].sounds.map(x => x[0]), cutPrev: false, pitch: false, choke: kits[curKit].choke, root: 60, len: MAX_LEN, rel: parseFloat($('release').value), loop: false }
     : { src: $('soundSel').value, buffer: playBuffer, root: rootMidi, len: parseFloat($('len').value), rel: parseFloat($('release').value), loop: $('loop').checked || autoLoop };
   takeVol = parseFloat($('volume').value);
@@ -1398,8 +1437,9 @@ function saveTakes() {
       const list = takes.map(tk => ({
         id: tk.id, name: tk.name, events: tk.events, duration: tk.duration, volume: tk.volume, bpm: tk.bpm, reverb: tk.reverb,
         snap: { src: tk.snap.src, root: tk.snap.root, len: tk.snap.len, rel: tk.snap.rel, loop: tk.snap.loop,
-                data: tk.snap.src === 'mine' ? bufToData(tk.snap.buffer) : null,
-                clips: tk.snap.clips && !kits[tk.snap.src] ? tk.snap.clips.map(bufToData) : null,   // 키트는 이름만 저장
+                base: tk.snap.base, hold: tk.snap.hold,
+                data: (tk.snap.base || tk.snap.src) === 'mine' ? bufToData(tk.snap.buffer) : null,
+                clips: tk.snap.clips && !['drums', 'perc'].includes(tk.snap.src) ? tk.snap.clips.map(bufToData) : null,   // 키트는 이름만 저장
                 clipNames: tk.snap.clipNames, cutPrev: tk.snap.cutPrev, pitch: tk.snap.pitch }  // 기본 소리는 이름만, 내 소리는 데이터까지
       }));
       await dbRun('readwrite', st => st.put(list, 'takes'));
@@ -1412,8 +1452,8 @@ function saveTakes() {
     if (!list || !list.length) return;
     const cache = new Map();
     for (const r of list) {
-      let buffer = presets[r.snap.src];
-      if (r.snap.src === 'mine' && r.snap.data) {
+      let buffer = presets[r.snap.base || r.snap.src];
+      if ((r.snap.base || r.snap.src) === 'mine' && r.snap.data) {
         const d = r.snap.data;
         if (!cache.has(d)) {
           const b = new AudioBuffer({ length: d.channels[0].length, sampleRate: d.sampleRate, numberOfChannels: d.channels.length });
@@ -1422,7 +1462,7 @@ function saveTakes() {
         }
         buffer = cache.get(d);
       }
-      const kit = kits[r.snap.src];
+      const kit = ['drums', 'perc'].includes(r.snap.src) ? kits[r.snap.src] : null;
       const clipBufs = kit ? kitBufs(r.snap.src) : r.snap.clips ? r.snap.clips.map(d => { if (!cache.has(d)) cache.set(d, dataToBuffer(d)); return cache.get(d); }) : null;
       takes.push({ ...r, snap: { ...r.snap, buffer: buffer || presets.piano, clips: clipBufs, choke: kit ? kit.choke : undefined } });
       takeSeq = Math.max(takeSeq, r.id);
@@ -1512,7 +1552,7 @@ const SEQ_OFF = 10;                  // 리셋 시간 슬라이더가 이 값이
 const SET_COLORS = ['#0f6e6e', '#c0661a', '#6a3fb5', '#b8325a', '#2563a8', '#4d7c0f'];
 const sets = [[]];                       // 세트 목록. 세트 = 조각 배열(.title은 이름), 조각: { name, buffer, semi, speed }
 let setIdx = 0, clips = sets[0];         // clips는 지금 선택한 세트를 가리킨다
-let seqMode = false, seqIdx = 0, seqTimer = null;
+let seqMode = false, seqIdx = 0, seqTimer = null, seqNow = null;   // seqNow = 지금 치고 있는 조각 { idx, midi, ended }
 let segs = [], drag = null;          // 나누기 미리보기 구간 { s, e } (0~1 비율)
 
 function dataToBuffer(d) {
@@ -1605,7 +1645,7 @@ function addSet() { sets.push([]); saveClips(); switchSet(sets.length - 1); }
 let flashTimer = null;
 function switchSet(i) {
   setIdx = i; clips = sets[i];
-  seqIdx = 0; clearTimeout(seqTimer);      // 새 세트는 첫 조각부터
+  seqIdx = 0; seqNow = null; clearTimeout(seqTimer);      // 새 세트는 첫 조각부터
   renderClips();
   let f = $('setFlash');
   if (!f) { f = document.createElement('div'); f.id = 'setFlash'; document.body.appendChild(f); }
@@ -1629,12 +1669,12 @@ function renderChips() {
   if (!clips.length) { box.textContent = `${setIdx + 1}번 세트에 조각이 없습니다. "내 소리 만들기"에서 녹음한 뒤 조각으로 나눠 주세요.`; return; }
   clips.forEach((c, i) => {
     const s = document.createElement('span');
-    s.className = 'chip' + (i === seqIdx ? ' next' : '');   // 다음에 나올 조각을 강조
+    s.className = 'chip' + (seqNow && seqNow.idx === i ? ' now' : '');   // 지금 치고 있는 조각을 강조
     s.textContent = c.name;
     box.appendChild(s);
   });
 }
-function clipsChanged() { seqIdx = 0; saveClips(); renderClips(); }
+function clipsChanged() { seqIdx = 0; seqNow = null; saveClips(); renderClips(); }
 function renderClips() {
   if (typeof mineLabel === 'function') setTimeout(mineLabel);
   const ol = $('clipList');
@@ -1753,11 +1793,12 @@ $('seqReset').oninput = e => {
 ['seqEnd'].forEach(id => { $(id).onchange = e => e.target.blur(); });
 
 // --- 건반을 누를 때: 다음 조각 재생 ---
+function seqClear() { if (seqNow) { seqNow = null; renderChips(); } }
 function seqNoteOn(midi) {
   if (!clips.length) { setStatus(`${setIdx + 1}번 세트에 조각이 없습니다.`, true); return; }
   const ctx = getCtx(), resetSec = parseFloat($('seqReset').value);
   clearTimeout(seqTimer);                                   // 마지막으로 친 시점부터 리셋 시간을 잰다
-  if (resetSec < SEQ_OFF) seqTimer = setTimeout(() => { seqIdx = 0; renderChips(); }, resetSec * 1000);
+  if (resetSec < SEQ_OFF) seqTimer = setTimeout(() => { seqIdx = 0; }, resetSec * 1000);
   if (seqIdx >= clips.length) {                             // 끝까지 갔을 때
     const end = $('seqEnd').value;
     if (end === 'loop') seqIdx = 0; else if (end === 'last') seqIdx = clips.length - 1; else return;
@@ -1772,8 +1813,11 @@ function seqNoteOn(midi) {
   src.start();
   if (activeVoices[midi] && !activeVoices[midi].oneShot) releaseVoice(midi, 0.03);
   activeVoices[midi] = { src, gain, oneShot: true };
+  const mine = seqNow = { idx, midi, ended: false };
   src.onended = () => {
     if (activeVoices[midi] && activeVoices[midi].src === src) { delete activeVoices[midi]; setKeyUI(midi, false); }
+    mine.ended = true;
+    if (seqNow === mine && !held.has(midi)) seqClear();
   };
   setKeyUI(midi, true);
   held.add(midi); recNote('on', midi, sets.slice(0, setIdx).reduce((n, l) => n + l.length, 0) + idx); gameHit(midi);
@@ -1800,12 +1844,14 @@ const jamSend = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o))
 // 내 연주를 서버로 보낸다 (recNote / recPedal 에서 호출). 순서 모드는 조각이 사람마다 달라서 보내지 않는다
 function jamNote(type, midi, clip) {
   if (!jamMe) return;
-  jamSend({ t: 'note', k: type, m: midi, c: clip, i: seqMode ? 'seq' : curKit || $('soundSel').value, p: $('seqPitch').checked, rv: +$('reverb').value, len: +$('len').value, rel: +$('release').value, loop: $('loop').checked, v: parseFloat($('volume').value) });
+  const own = !seqMode && curKit && kits[curKit].custom ? kits[curKit] : null;      // 내 악기: 지정한 건반은 조각처럼, 나머지는 바탕 소리로
+  if (own && !(midi in own.map) && !own.base) return;
+  jamSend({ t: 'note', k: type, m: midi, c: own ? own.map[midi] : clip, i: seqMode || (own && midi in own.map) ? 'seq' : own ? own.base : curKit || $('soundSel').value, p: seqMode && $('seqPitch').checked, rv: +$('reverb').value, len: +$('len').value, rel: +$('release').value, loop: seqMode ? false : own ? !!own.hold : $('loop').checked, v: parseFloat($('volume').value) });
 }
 
 // --- 다른 사람의 연주를 내 스피커로 재생 ---
 const instLabel = v => {
-  if (v === 'seq') return '내 소리 (순서 모드)';
+  if (v === 'seq') return '내 소리';
   if (!v) return '대기 중';
   const o = $('soundSel').querySelector(`option[value="${CSS.escape(v)}"]`);
   return o ? o.textContent : '피아노';
@@ -1825,7 +1871,7 @@ function remoteOn(p, m) {
   if (inst === 'seq') {                                   // 상대의 순서 모드 조각 (아직 못 받았으면 조용히)
     if (!mine) return;
     v = makeVoice(ctx, p.out, { root: 60, pitch: !!m.p, ...fx }, key, now, mine.buffer);
-    v.oneShot = true;
+    v.oneShot = !m.loop;                                  // 내 악기의 "손을 떼면 멈추기"
   } else if (inst === 'mine' && mine) {                   // 상대가 녹음한 내 소리
     v = makeVoice(ctx, p.out, { buffer: mine.buffer, root: mine.root, ...fx }, key, now);
   } else if (sfNear(inst, m.m)) {
@@ -1861,6 +1907,10 @@ function removePeer(id) {
   renderPeers();
 }
 var myCard = null;
+function showMyVol() {
+  const row = myCard && myCard.querySelector('.vol'); if (!row) return;
+  const v = $('volume').value / 0.7; row.querySelector('input').value = v; row.querySelector('b').textContent = Math.round(v * 100) + '%';
+}
 function lit(card, midi, on) { const k = card && card.querySelector(`[data-n="${midi}"]`); if (k) k.classList.toggle('lit', on); }
 function makeCard(hue) {                  // 참가자 한 명의 이름표 + 작은 피아노
   const card = document.createElement('div'), head = document.createElement('div'), mini = $('piano').cloneNode(true);
@@ -1876,7 +1926,12 @@ function renderPeers() {
   if (!jamMe) { box.textContent = ''; myCard = null; return; }
   const put = (card, id, label) => { card.firstChild.textContent = label; if (card.parentNode !== box) box.appendChild(card); };
   myCard = myCard || makeCard(jamMe * 137 % 360);
-  myCard.lastChild.hidden = true;
+  myCard.querySelector('.mini').hidden = true;
+  if (!myCard.querySelector('.foot')) {                   // 내 볼륨도 친구처럼 카드에서 바로 조절 (설정 창의 "내 볼륨"과 같은 값)
+    const foot = document.createElement('div'); foot.className = 'foot';
+    foot.append(slider('내 볼륨', 2, 1, v => { $('volume').value = v * 0.7; $('volume').dispatchEvent(new Event('input')); }));
+    myCard.append(foot); showMyVol();
+  }
   put(myCard, jamMe, `${$('jamName').value.trim()} (나), ${instLabel(curKit || $('soundSel').value)}`);
   peers.forEach((p, id) => { p.card = p.card || makeCard(id * 137 % 360); put(p.card, id, `${p.name}, ${instLabel(p.inst)}`); });
   [...box.children].forEach(c => { if (c !== myCard && ![...peers.values()].some(p => p.card === c)) c.remove(); });
@@ -1947,7 +2002,7 @@ for (let m = 36; m <= 84; m++) {
   $('rootSel').appendChild(o);
 }
 $('rootSel').onchange = e => { customRoot = parseInt(e.target.value, 10); applySound(); e.target.blur(); };
-$('volume').oninput = e => { if (masterGain) masterGain.gain.value = parseFloat(e.target.value); };
+$('volume').oninput = e => { if (masterGain) masterGain.gain.value = parseFloat(e.target.value); showMyVol(); };
 $('len').oninput = e => { const v = parseFloat(e.target.value); $('lenVal').textContent = v >= MAX_LEN ? '끝까지' : v.toFixed(1) + '초'; };
 $('release').oninput = e => { $('relVal').textContent = parseFloat(e.target.value).toFixed(2).replace(/0$/, '') + '초'; };
 $('loop').onchange = e => e.target.blur();
@@ -1977,7 +2032,7 @@ UPPER_CODES.forEach((c, i) => midiToLabel[60 + i] = prettyCode(c)); // 60~64 는
   for (let m = FIRST_MIDI; m <= LAST_MIDI; m++) {
     const key = document.createElement('div');
     key.dataset.midi = m;
-    key.textContent = midiToLabel[m] || '';
+    key.textContent = midiToLabel[m] || (midiToLabel[m - 24] ? '␣' + midiToLabel[m - 24] : '');   // ␣ = Space를 누른 채
     if (isBlack(m)) {
       key.className = 'black';
       key.style.left = (whiteIdx / whiteCount * 100) + '%';
@@ -2006,6 +2061,7 @@ UPPER_CODES.forEach((c, i) => midiToLabel[60 + i] = prettyCode(c)); // 60~64 는
 window.addEventListener('keydown', e => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { setPedal(true); return; }
   if (e.target.tagName === 'INPUT' && ['number', 'text', 'password'].includes(e.target.type)) return;  // BPM 입력 중에는 피아노 키 무시
+  if (e.repeat && e.code === 'Space') e.preventDefault();      // Space를 누르고 있을 때 화면이 내려가지 않게
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'Space') { e.preventDefault(); spaceUp = 24; return; }
   const base = codeToMidi[e.code];
@@ -2108,7 +2164,7 @@ async function shareSounds() {
   if (sending || !jamMe || !peers.size) return;
   sending = true;
   const list = seqMode ? sets.flat().slice(0, 32).map((c, i) => [i + 1, played(c), 60])
-    : $('soundSel').value === 'mine' && customBuffer ? [[0, customBuffer, customRoot]] : [];
+    : [...(baseSound() === 'mine' && customBuffer ? [[0, customBuffer, customRoot]] : []), ...(curKit && kits[curKit].custom ? kitBufs(curKit).map((b, i) => [i + 1, b, 60]) : [])];
   for (const [slot, buf, root] of list) {
     if (sent[slot] && sent[slot][0] === buf && sent[slot][1] === root) continue;
     const mark = sent, data = encode(buf), n = Math.ceil(data.length / 12000);
@@ -2154,9 +2210,9 @@ function slider(text, max, value, onInput) {
 const settings = document.createElement('details');
 settings.innerHTML = '<summary>설정</summary><div></div><div></div>';
 var [basic, friends] = settings.querySelectorAll('div');
-const totalRow = slider('전체 볼륨', 2, totalVol(), v => { store.set('totalVol', v); if (outBus) outBus.gain.value = v; });
+const totalRow = slider('전체 볼륨', 2, totalVol(), v => { if (!savedVol) store.set('totalVol', v); if (outBus) outBus.gain.value = v; });
 basic.appendChild(totalRow);
-var savedVol = null, drumOrig = null;      // 합주 중에만 바꾸고 저장하지 않는다
+var savedVol = null, drumOrig = null;      // 합주 중에 바뀐 볼륨(자동·수동)은 저장하지 않고, 끝나면 savedVol로 되돌린다
 function drumLevel(v) {
   const bufs = kitBufs('drums');
   drumOrig = drumOrig || bufs.map(x => x.getChannelData(0).slice());
@@ -2168,7 +2224,8 @@ function applyVolume(total, own, friend) {
   totalRow.querySelector('b').textContent = Math.round(total * 100) + '%';
   if (outBus) outBus.gain.value = total;
   if (masterGain) masterGain.gain.value = own;
-  peers.forEach(p => { const v = friend.get(p) ?? 1; p.mix = v; if (p.row) p.row.querySelector('input').value = v; if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
+  showMyVol();
+  peers.forEach(p => { const v = friend.get(p) ?? 1; p.mix = v; if (p.row) { p.row.querySelector('input').value = v; p.row.querySelector('b').textContent = Math.round(v * 100) + '%'; } if (p.out) p.out.gain.value = (p.sv ?? 1) * v; });
 }
 function autoVolume() {
   if (!savedVol) savedVol = [+totalRow.querySelector('input').value, +$('volume').value, new Map([...peers.values()].map(p => [p, p.mix ?? 1]))];
@@ -2183,7 +2240,7 @@ const myVol = $('volume').closest('label');
 myVol.querySelector('span').textContent = '내 볼륨';
 myVol.className = 'vol';
 try { const v = parseFloat(localStorage.getItem('myVol')); if (Number.isFinite(v)) $('volume').value = v; } catch (e) { /* 저장소 없음 */ }
-$('volume').addEventListener('input', () => store.set('myVol', $('volume').value));
+$('volume').addEventListener('input', () => { if (!savedVol) store.set('myVol', $('volume').value); });
 basic.appendChild(myVol);
 document.querySelector('main').insertBefore(settings, document.querySelector('main section'));
 function friendRows() {
@@ -2421,7 +2478,7 @@ if (/^\d{6}$/.test(invite || '')) {
 var clickBus = null;
 function clickOut(ctx) {          // 방 메트로놈은 녹음되는 길(outBus)을 거치지 않고 스피커로만. 전체 볼륨은 따라간다
   if (!clickBus) { clickBus = ctx.createGain(); clickBus.connect(ctx.destination); }
-  clickBus.gain.value = totalVol();
+  clickBus.gain.value = outBus.gain.value;
   return clickBus;
 }
 
@@ -2447,16 +2504,22 @@ function makePart(song, role) {                 // 멜로디와 코드로 파트
     else if (role === 'arp') out.push([c[[0, 1, 2, 1][t % 4]] + 12, 1]);
     else out.push([t % 2 ? 50 : 48, 0.5], [52, 0.5]);
   }
-  return Array.from({ length: song.rep }, () => out).flat();                      // 두 번 반복해서 곡을 길게
+  return out;
 }
 const ROLE = { mel: '멜로디', harm: '화음', bass: '베이스', arp: '반주', drum: '리듬' };
 const SONGS = {};
-function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 1) {
-  const song = { name, cat, bpm, step, ch, mel, rep };
+function addSong(id, name, cat, bpm, step, band, ch, mel) {
+  const song = { name, cat, bpm, step, ch, mel };
   song.parts = band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, label: `${INST[inst]} (${ROLE[role]})`, notes: makePart(song, role) }; });
   song.sec = Math.round(song.parts[0].notes.reduce((t, n) => t + n[1], 0) * 60 / bpm);
-  song.level = Math.min(3, Math.max(1, Math.round(parseMel(mel).filter(n => n[0]).length / (song.sec / rep) * 1.3)));
+  song.level = Math.min(3, Math.max(1, Math.round(parseMel(mel).filter(n => n[0]).length / song.sec * 1.3)));
   SONGS[id] = song;
+}
+// 음 하나하나를 직접 적은 곡(내 음악). parts: [{ inst, name, notes: [[음, 시작 박, 길이 박], …] }]
+function addCustomSong({ id, name, bpm, parts }) {
+  const end = Math.max(1, ...parts.flatMap(p => p.notes.map(n => n[1] + n[2]))), sec = Math.max(1, Math.round(end * 60 / bpm));
+  SONGS[id] = { name, cat: '내 음악', bpm, mine: true, sec, level: Math.min(3, Math.max(1, Math.round(parts[0].notes.length / sec * 1.3))),
+    parts: parts.map(p => ({ inst: p.inst, name: p.name, label: `${INST[p.inst]} (${p.name})`, seq: p.notes })) };
 }
 for (const song of window.SONG_LIST || []) addSong(...song);
 const speedOpts = [50, 60, 70, 80, 90, 100, 120].map(v => `<option value="${v}"${v === 100 ? ' selected' : ''}>${v}%</option>`).join('');
@@ -2516,10 +2579,9 @@ function stopGuide() { if (typeof restoreVolume === 'function') restoreVolume();
 // 조옮김: 건반 범위를 벗어난 음은 옥타브를 접는다. 드럼은 음높이가 악기 종류라서 그대로 둔다
 function shiftNote(midi, key, inst) {
   if (!midi || !key || inst === 'drums') return midi;
-  const range = Object.keys(midiToLabel).map(Number), lo = Math.min(...range), hi = midi > 76 ? 88 : Math.max(...range);
   let m = midi + key;
-  while (m > hi) m -= 12;
-  while (m < lo) m += 12;
+  while (m > LAST_MIDI) m -= 12;           // Space로 치는 높은 음(77~100)도 제자리에 떨어지게 건반 끝까지 허용한다
+  while (m < FIRST_MIDI) m += 12;
   return m;
 }
 function playSong(id, partNo = +$('partSel').value, rate = 1, key = 0) {
@@ -2529,9 +2591,9 @@ function playSong(id, partNo = +$('partSel').value, rate = 1, key = 0) {
   $('modeSel').value = $('modeSel').options[0].value; $('modeSel').dispatchEvent(new Event('change'));
   $('soundSel').value = inst; $('soundSel').dispatchEvent(new Event('change'));
   let beat = 0;
-  const spb = 60 / song.bpm;
-  const seq = part.notes.map(([midi, len]) => { const n = { orig: midi, midi: shiftNote(midi, key, inst), at: beat * spb, len: len * spb, dur: len * spb / rate }; beat += len; return n; }).filter(n => n.midi);
-  const end = beat * spb;
+  const spb = 60 / song.bpm, timed = part.seq || part.notes.map(([midi, len]) => { const n = [midi, beat, len]; beat += len; return n; });
+  const seq = timed.filter(n => n[0]).map(([midi, at, len]) => ({ orig: midi, midi: shiftNote(midi, key, inst), at: at * spb, len: len * spb, dur: len * spb / rate }));
+  const end = part.seq ? Math.max(0, ...seq.map(n => n.at + n.len)) : beat * spb;
   run = { seq, lanes: lanesOf(seq), rate, key, inst, id, title: `${song.name}, ${part.label} 파트`, pos: -3 * rate, anchor: performance.now() / 1000, paused: false, px: 200, beat: spb, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
   window.Voice?.attach(run, id, partNo);
   guiding = true; drawVisual();
@@ -2585,7 +2647,7 @@ function frame() {
     if (y > line) { g.globalAlpha = n.done && !n.missed ? 0.35 : 1; g.fillRect(x + 6, Math.max(top, line), w - 14, y - Math.max(top, line)); }   // 판정선에 닿은 부분
     g.globalAlpha = 1;
     if (n.syl) { g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.fillText(n.syl, x + w / 2 - 1, top - 16); }
-    g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
+    g.fillStyle = '#141c2b'; const kn = keyName(n.midi); g.font = `bold ${kn.length > 1 ? 15 : 24}px sans-serif`; g.fillText(kn, x + w / 2 - 1, y - 13); g.font = 'bold 24px sans-serif';
     if (h >= 50) g.fillText(SOL12[n.midi % 12], x + w / 2 - 1, y - 39);
     g.globalAlpha = 1;
   }
@@ -2716,8 +2778,28 @@ for (const el of kids) {
   if (['H1', 'P', 'BUTTON'].includes(el.tagName)) continue;
   (el.id !== 'jamBox' && (el.id === 'gameSec' || el.querySelector('#pianoWrap, #modeSel')) ? colPlay : colSide).appendChild(el);
 }
+// 내 소리 만들기는 길어서 오른쪽 열에 두면 왼쪽이 텅 빈다 → 두 열 아래 전체 폭으로
+(() => {
+  const maker = $('maker'), hr = maker.querySelector('hr'), wrap = document.createElement('div'), rec = document.createElement('div'), cut = document.createElement('div');
+  wrap.className = 'mk'; let side = rec;
+  for (const el of [...maker.children].slice(1)) { if (el === hr) side = cut; if (el.id === 'clipList') break; side.appendChild(el); }
+  wrap.append(rec, cut); maker.querySelector('summary').after(wrap); main.appendChild(maker);
+})();
 const pianoSec = $('pianoWrap').closest('#colPlay > *');
-if (pianoSec) colPlay.prepend(pianoSec);                 // 건반과 가이드를 맨 위에
+if (pianoSec) { colPlay.prepend(pianoSec); pianoSec.after($('seqSec')); }   // 건반과 가이드를 맨 위에, 순서 모드 조각은 바로 아래에
+// 한쪽 열만 길어져 빈칸이 생기지 않게: 혼자일 때는 설정·녹음을 오른쪽에, 방에서는 오른쪽이 길어지므로 왼쪽에 둔다
+const modeSec = $('modeSel').closest('section'), recSec = $('takeRecBtn').closest('section'), wide = matchMedia('(min-width: 1100px)');
+let roomSide = null;
+function balance() {
+  const side = $('jamBox').classList.contains('in') + '/' + wide.matches;
+  if (side === roomSide) return;
+  roomSide = side;
+  const inRoom = $('jamBox').classList.contains('in');
+  (inRoom || !wide.matches ? colPlay : colSide).append(modeSec);
+  (inRoom && wide.matches ? colPlay : colSide).append(recSec);
+}
+balance(); wide.addEventListener('change', balance);
+new MutationObserver(balance).observe($('jamBox'), { attributes: true, attributeFilter: ['class'] });
 
 // ===== 자판 위의 타이밍 원: 바깥 원이 키 크기로 줄어드는 순간에 누른다 =====
 const viewBar = document.createElement('div');
@@ -2774,13 +2856,13 @@ function sfNear(inst, midi) {
   return [root, bank.get(root)];
 }
 function sfPick(inst, midi) { const hit = sfNear(inst, midi); if (hit) [rootMidi, playBuffer] = hit; }
-$('soundSel').addEventListener('change', () => sfLoad($('soundSel').value));
-['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => sfLoad($('soundSel').value), { once: true, capture: true }));
+$('soundSel').addEventListener('change', () => sfLoad(baseSound()));
+['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => sfLoad(baseSound()), { once: true, capture: true }));
 // ===== 곡 찾기 창 =====
 const find = document.createElement('dialog');
 find.id = 'findDlg';
 const opts = list => list.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
-const cats = ['전체', ...new Set(Object.values(SONGS).map(v => v.cat))];
+const cats = ['전체', ...new Set(Object.values(SONGS).map(v => v.cat)), '내 음악'];
 find.innerHTML = `<div class="row"><input type="text" id="fq" placeholder="곡 이름 검색" aria-label="곡 이름"><button id="fClose">닫기</button></div><div class="row" id="fCats"></div>
 <div class="row"><select id="fn" aria-label="인원">${opts([['', '인원 전체'], ...[2, 3, 4, 5, 6].map(n => [n, n + '명'])])}</select><select id="fi" aria-label="악기">${opts([['', '악기 전체'], ...Object.entries(INST)])}</select>
 <select id="fs" aria-label="정렬">${opts([['name', '이름순'], ['level', '쉬운 순'], ['sec', '짧은 순']])}</select></div><div id="fList"></div>
@@ -2792,7 +2874,7 @@ function fillParts(sel, id) { if (sel.id === 'partSel') return renderParts(); co
 function showSongs() {
   [...$('fCats').children].forEach(b => b.classList.toggle('on', b.textContent === cat));
   const q = $('fq').value.trim(), n = +$('fn').value, inst = $('fi').value, sort = $('fs').value;
-  const list = Object.entries(SONGS).filter(([, v]) => (cat === '전체' || v.cat === cat) && v.name.includes(q) && (!n || v.parts.length === n) && (!inst || v.parts.some(p => p.inst === inst)))
+  const list = Object.entries(SONGS).filter(([, v]) => (soloMode || !v.mine) && (cat === '전체' || v.cat === cat) && v.name.includes(q) && (!n || v.parts.length === n) && (!inst || v.parts.some(p => p.inst === inst)))
     .sort(([, a], [, b]) => sort === 'name' ? a.name.localeCompare(b.name, 'ko') : a[sort] - b[sort]);
   $('fList').textContent = list.length ? '' : '조건에 맞는 곡이 없습니다.';
   for (const [id, v] of list) {
@@ -2810,7 +2892,8 @@ function showSongs() {
 }
 ['fq', 'fn', 'fi', 'fs'].forEach(id => { $(id).oninput = showSongs; });
 $('fClose').onclick = () => find.close();
-function openFind(solo) { soloMode = solo; showSongs(); find.showModal(); }
+function openFind(solo) { soloMode = solo; if (!solo && cat === '내 음악') cat = '전체'; $('fCats').lastChild.hidden = !solo;   // 내 음악은 이 브라우저에만 있어서 혼자 연주할 때만 보인다
+  showSongs(); find.showModal(); }
 $('findBtn').onclick = () => openFind(false);
 $('soloFind').onclick = () => openFind(true);
 $('soloSong').onchange = () => fillParts($('soloPart'), $('soloSong').value);
@@ -2859,6 +2942,7 @@ function drawStaff(now) {
 </script>
 <script src="voice.js"></script>
 <script src="editor.js"></script>
+<script src="mykit.js"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {
@@ -2887,7 +2971,8 @@ function drawStaff(now) {
   nick.placeholder = '닉네임'; nick.maxLength = 12; nick.setAttribute('aria-label', '닉네임');
   room.append(title, nick, list); view.append(exitBtn, tools, room); view.hidden = true; document.body.appendChild(view);
   $('pianoWrap').before(openBtn);
-  $('pianoWrap').before($('soloBar'), openBtn, $('guide'), $('setBarPlay'), $('scrollBtns'), $('fall'), $('pianoWrap'));
+  { const bar = document.createElement('div'); bar.className = 'row'; bar.style.marginBottom = '8px'; $('pianoWrap').before(bar); bar.append(openBtn); for (const id of ['edOpen', 'kitOpen']) if ($(id)) bar.append($(id)); }
+  $('pianoWrap').before($('soloBar'), openBtn.parentNode, $('guide'), $('setBarPlay'), $('scrollBtns'), $('fall'), $('pianoWrap'));
   $('pianoWrap').after($('vkb'));
   const voiceBox = $('vList') && $('vList').closest('details');
   if (voiceBox) $('vkb').after(voiceBox);     // 가사 창이 낙하 노트와 안내 사이를 벌리지 않게
