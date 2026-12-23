@@ -1398,12 +1398,13 @@ function gameLoop() {
   gx.fillStyle = '#7fd1c7'; gx.fillRect(0, hitY, W, 3);
   gx.font = '14px sans-serif'; gx.textAlign = 'center';
   for (const n of game.notes) {
-    if (n.hit) continue;
     const y = hitY - (n.t - t) / FALL * hitY, x = (n.midi - FIRST_MIDI) * laneW;
     if (y < -20 || y > H) continue;
     gx.fillStyle = n.miss ? '#555f6b' : isBlackKey(n.midi) ? '#f2a65a' : '#7fd1c7';
+    gx.globalAlpha = n.hit || y > hitY ? 0.35 : 1;          // 쳤거나 판정선을 지난 음은 반투명
     gx.fillRect(x + 2, y - 14, laneW - 4, 18);
     gx.fillStyle = '#10202e'; gx.fillText(midiToLabel[n.midi] || '', x + laneW / 2, y);
+    gx.globalAlpha = 1;
   }
   gx.fillStyle = '#fff'; gx.textAlign = 'left'; gx.font = 'bold 20px sans-serif';
   gx.fillText(`점수 ${Math.round(game.score)}   콤보 ${game.combo}`, 12, 28);
@@ -2340,10 +2341,14 @@ function frame() {
     if (!n.done && !soon) soon = n;
     const y = line - (n.at - now) * 200;             // 1초에 200px씩 내려온다
     const h = Math.max(26, n.dur * 200 - 6);        // 블록 길이 = 음 길이
-    if (n.done || y < 0 || y - h > H) continue;
-    const x = left + run.lanes.indexOf(keyName(n.midi)) * w;
-    g.fillStyle = '#ffb454'; g.fillRect(x + 6, y - h, w - 14, h);
-    g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
+    if (y < 0 || y - h > H) continue;            // 친 음도 화면 밖으로 나갈 때까지 계속 그린다
+    const x = left + run.lanes.indexOf(keyName(n.midi)) * w, hit = n.done && !n.missed, top = y - h;
+    g.fillStyle = '#ffb454';
+    if (top < line) { g.globalAlpha = hit ? 0.35 : 1; g.fillRect(x + 6, top, w - 14, Math.min(y, line) - top); }
+    if (y > line) { g.globalAlpha = 0.35; g.fillRect(x + 6, Math.max(top, line), w - 14, y - Math.max(top, line)); }   // 판정선에 닿은 부분
+    g.globalAlpha = hit || y > line ? 0.5 : 1;
+    g.fillStyle = hit || y > line ? '#fff' : '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
+    g.globalAlpha = 1;
   }
   $('vkb').querySelectorAll('[data-k]').forEach(k => k.classList.toggle('now', !!soon && soon.at - now < 0.6 && keyName(soon.midi) === k.dataset.k));
   g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'left'; g.fillText(`${run.score}점  ${run.combo} 콤보`, 14, 26);
