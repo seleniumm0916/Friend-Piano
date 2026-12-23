@@ -114,7 +114,7 @@ wss.on('connection', (ws, req) => {
       if (/^[a-z]{1,12}$/.test(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
     } else if (m.t === 'ready') {
       const self = room.players.get(me.id);
-      self.ready = !!m.on && !!room.song; self.part = [0, 1, 2].includes(m.part) ? m.part : 0;
+      self.ready = !!m.on && !!room.song; self.part = Number.isInteger(m.part) && m.part >= 0 && m.part < 8 ? m.part : 0;
       songState(room);
       if (room.song && [...room.players.values()].every(p => p.ready)) {
         all(room, { t: 'play', id: room.song });
