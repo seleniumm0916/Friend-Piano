@@ -190,7 +190,7 @@
       { inst: 'piano', name: '멜로디', notes: mono(fit(raw(mel), 88)) },
       { inst: 'strings', name: '화음', notes: fit(raw(harm), 84) },
       { inst: 'guitar', name: '반주', notes: chordArp([...O, ...B], new Set(B)) },
-      { inst: 'bass', name: '베이스', notes: mono(fit(raw(bass), 72)) },
+      { inst: 'bass', name: '베이스', notes: mono(fit(raw(bass).map(n => [n[0] + 12, n[1], n[2]]), 72)) },
       { inst: 'drums', name: '드럼', notes: st.drums ? drumTrack(st.drums, tempo, zero, 0.5, speed, true) : [] },
     ].filter((t, i) => t.notes.length > (i ? 3 : 0));
     return { bpm: clamp(Math.round(tempo.bpm), 40, 220), tracks };
@@ -236,7 +236,7 @@
       { inst: 'piano', name: '멜로디', notes: mono(fit(raw(keep), 88)) },
       { inst: 'strings', name: '화음', notes: fit(raw(harm), 84) },
       { inst: 'guitar', name: '반주', notes: arp },
-      { inst: 'bass', name: '베이스', notes: mono(fit(raw(bass), 72)) },
+      { inst: 'bass', name: '베이스', notes: mono(fit(raw(bass).map(n => [n[0] + 12, n[1], n[2]]), 72)) },
       { inst: 'drums', name: '드럼', notes: pcm ? drumTrack(pcm, tempo, zero, 0.5, speed) : [] },
     ].filter((t, i) => t.notes.length > (i ? 3 : 0));
     const lv = l => pcm ? heardLevel(l, pcm, speed) : 0, h = lv(harm);
@@ -289,7 +289,7 @@
     return { bpm: clamp(Math.round(tempo || 120), 40, 220), total, tracks: pick.map(x => {
       if (x.ch === 9) return { inst: 'drums', name: '드럼', vol: volOf(x), notes: x.notes.filter(n => DRUM[n[0]]).map(n => snapTo([DRUM[n[0]], n[1], 0.25])) };
       const inst = GM.filter(g => g[0] <= x.prog).pop()[1];
-      return { inst, name: `파트 ${pick.indexOf(x) + 1}`, vol: volOf(x), notes: fit(x.notes.map(snapTo)) };
+      return { inst, name: `파트 ${pick.indexOf(x) + 1}`, vol: volOf(x), notes: fit(x.notes.map(snapTo).map(n => LOW.has(inst) ? [n[0] + 12, n[1], n[2]] : n)) };
     }).filter(x => x.notes.length) };
   }
 
@@ -753,7 +753,7 @@
     for (const t of list) {
       const drum = t.inst === 'drums', ch = drum ? 9 : next++, ev = [], name = [...new TextEncoder().encode(t.name)], gm = GM.find(x => x[1] === t.inst);
       if (!drum && next === 9) next++;
-      for (const n of t.notes) { const m = drum ? back[48 + n[0] % 12] : n[0], a = Math.round(n[1] * 480), z = Math.max(a + 1, Math.round((n[1] + n[2]) * 480)); ev.push([a, 1, [0x90 | ch, m, 100]], [z, 0, [0x80 | ch, m, 0]]); }
+      for (const n of t.notes) { const m = drum ? back[48 + n[0] % 12] : n[0] - (LOW.has(t.inst) ? 12 : 0), a = Math.round(n[1] * 480), z = Math.max(a + 1, Math.round((n[1] + n[2]) * 480)); ev.push([a, 1, [0x90 | ch, m, 100]], [z, 0, [0x80 | ch, m, 0]]); }
       ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]);     // 같은 때면 끄기가 먼저
       const b = [0, 255, 3, ...vlq(name.length), ...name, ...(drum ? [] : [0, 0xC0 | ch, gm ? gm[0] : 0]), 0, 0xB0 | ch, 7, Math.min(127, Math.round(t.vol * 100))]; let last = 0;
       for (const [at, , d] of ev) { b.push(...vlq(at - last), ...d); last = at; }

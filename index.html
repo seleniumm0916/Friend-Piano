@@ -455,7 +455,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </details>
 </main>
 
-<script src="songs.js?v=20261224e"></script>
+<script src="songs.js?v=20261224f"></script>
 <script>
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
@@ -573,7 +573,8 @@ function makeLoopTone(harm, o = {}) {
   for (let i = 0; i < n; i++) d[i] *= 0.8 / peak;
   return buf;
 }
-const presetRoot = { bass: 36, cello: 48 };                         // 낮은 악기의 원음 건반
+const LOW = new Set(['bass', 'ebass', 'tuba', 'cello', 'bassoon', 'barisax']);      // 낮은 악기: 실제처럼 건반보다 한 옥타브 아래로 울려 멜로디·반주와 겹치지 않는다
+const presetRoot = { bass: 48, cello: 60, ebass: 72, tuba: 72, bassoon: 72, barisax: 72 };   // 기본 소리의 원음 건반
 const sustainedPresets = new Set(['violin', 'cello', 'strings', 'flute', 'clarinet', 'oboe', 'trumpet', 'whistle', 'organ', 'synth', 'chip', 'choir']);   // 누르는 동안 계속 울리는 악기
 let autoLoop = false;
 const harmRange = (n, f) => Array.from({ length: n }, (_, i) => f(i + 1));
@@ -2506,10 +2507,85 @@ function makePart(song, role) {                 // 멜로디와 코드로 파트
   }
   return out;
 }
-const ROLE = { mel: '멜로디', harm: '화음', bass: '베이스', arp: '반주', drum: '리듬' };
-const ROLE_VOL = { mel: 1, harm: 0.75, bass: 0.9, arp: 0.7, drum: 0.55 };      // 기본 곡의 파트별 볼륨. 멜로디가 잘 들리게
+// ── 마디 단위 악보로 합주 편곡 만들기 ──
+const METER = { 3: 3, 4: 4, '6/8': 3 };
+const QUAL = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], dim: [0, 3, 6] };
+function readChord(name) {
+  const m = name.match(/^([A-G])(#?)(.*)$/), root = ({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]] + (m[2] ? 1 : 0)) % 12;
+  return { name, root, pcs: QUAL[m[3]].map(i => (root + i) % 12) };
+}
+function readSheet(mel, ch, meter) {
+  const bar = METER[meter], notes = [], rows = mel.split('|').map(x => x.trim().split(/\s+/)), chords = [], sizes = [];
+  let t = 0;
+  rows.forEach((row, i) => {
+    const items = row.map(x => { const m = x.match(/^([a-g~-])(#?)('{0,2}|,?)([\d.]*)$/); return { n: m[1], pitch: 60 + { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[m[1]] + (m[2] ? 1 : 0) + (m[3] === ',' ? -12 : m[3].length * 12), len: +m[4] || 1 }; });
+    const size = items.reduce((a, x) => a + x.len, 0); sizes.push(size);
+    if (!i && size < bar) t += bar - size;                    // 못갖춘마디
+    for (const x of items) { if (x.n === '~') notes[notes.length - 1][2] += x.len; else if (x.n !== '-') notes.push([x.pitch, t, x.len]); t += x.len; }
+    t = (i + 1) * bar;
+  });
+  ch.trim().split(/\s+/).forEach((b, i) => { const l = b.split(','); l.forEach((c, k) => { const last = chords[chords.length - 1], at = i * bar + k * bar / l.length; if (last && last.name === c && last.bar === i) last.len += bar / l.length; else chords.push({ ...readChord(c), at, len: bar / l.length, bar: i }); }); });
+  return { bar, notes, chords, bars: rows.length, total: rows.length * bar, pickup: sizes[0] < bar, sizes };
+}
+function arrangePart(sh, role, meter, bpm) {
+  const { bar, chords, total } = sh, out = [], first = sh.pickup ? bar : 0, lastBar = total - bar, chordAt = t => chords.filter(c => c.at <= t + 0.001).pop() || chords[0];
+  const voice = c => { const p = c.pcs.length > 3 ? [c.pcs[0], c.pcs[1], c.pcs[3]] : c.pcs; return p.map(x => 55 + (x + 5) % 12).sort((a, b) => a - b); };   // 모든 코드를 솔3~파#4 안에 놓아 부드럽게 이어진다
+  const SCALE = [0, 2, 4, 5, 7, 9, 11];
+  // 이 음이 울리는 동안 멜로디와 반음으로 부딪히는 길이(박)
+  const rub = (m, at, len) => sh.notes.reduce((t, n) => { const d = Math.abs(n[0] - m) % 12, o = Math.min(at + len, n[1] + n[2]) - Math.max(at, n[1]); return o > 0.01 && (d === 1 || d === 11) ? t + o : t; }, 0);
+  const calm = (list, at, len) => list.reduce((a, b) => rub(b, at, len) < rub(a, at, len) - 0.01 ? b : a);      // 앞에 적은 음을 우선하되, 덜 부딪히는 음을 고른다
+  if (role === 'mel') return sh.notes.map(n => n.slice());
+  if (role === 'harm') {                                       // 멜로디 바로 아래의 코드 음. 멜로디가 지나가는 음이면 앞 음을 유지한다
+    let last = null;
+    for (const [m, at, len] of sh.notes) {
+      const c = chordAt(at), low = []; for (let x = Math.max(48, m - 12); x <= m - 3; x++) if (c.pcs.includes(x % 12)) low.push(x);
+      const inChord = c.pcs.includes(m % 12); let x = low.length ? calm(low.slice().reverse(), at, len) : null;
+      if (!inChord && last && last.c === c && last.m <= m - 3 && !rub(last.m, at, len)) x = last.m;
+      if (x === null) continue;
+      const p = out[out.length - 1];
+      if (!inChord && p && p[0] === x && Math.abs(p[1] + p[2] - at) < 0.01) p[2] += len; else out.push([x, at, len]);
+      last = { c, m: x };
+    }
+    return out;
+  }
+  if (role === 'pad') { for (const c of chords) { if (c.at < first) continue; const v = voice(c), pick = v.slice().sort((a, b) => rub(a, c.at, c.len) - rub(b, c.at, c.len) || (a % 12 === c.root) - (b % 12 === c.root)).slice(0, 2); for (const x of pick) if (rub(x, c.at, c.len) <= c.len * 0.3) out.push([x, c.at, c.len]); else for (let t = 0; t < c.len; t += 0.5) { const p = out.findLast(n => n[0] === x); if (rub(x, c.at + t, 0.5)) continue; if (p && Math.abs(p[1] + p[2] - c.at - t) < 0.01 && p[1] >= c.at) p[2] += 0.5; else out.push([x, c.at + t, 0.5]); } } return out; }
+  if (role === 'bass') {
+    chords.forEach((c, i) => {
+      if (c.at < first) return;
+      const root = 48 + c.root, five = root + 7 <= 60 ? root + 7 : root - 5, next = chords[i + 1], put = (m, a, l) => out.push([m, c.at + a, l]);
+      if (c.at >= lastBar) return put(root, 0, c.len);
+      if (c.len >= 4) {                                        // 으뜸음 → 5음 → 다음 코드로 걸어가는 음
+        let walk = root; if (next && next.root !== c.root) { const to = 48 + next.root, near = [to - 2, to - 1, to + 1, to + 2].filter(x => x >= 48 && SCALE.includes(x % 12)); walk = calm([...near.sort((a, b) => Math.abs(a - five) - Math.abs(b - five)), root], c.at + 3, 1); }
+        put(root, 0, 2); put(five < 48 ? root : five, 2, 1); put(walk, 3, 1);
+      } else if (c.len === 3) { if (meter === '6/8') { put(root, 0, 1.5); put(five < 48 ? root : five, 1.5, 1.5); } else { put(root, 0, 2); put(five < 48 ? root : five, 2, 1); } }
+      else if (c.len === 2) { put(root, 0, 1); put(five < 48 ? root : five, 1, 1); }
+      else put(root, 0, c.len);
+    });
+    return out;
+  }
+  if (role === 'arp') {
+    const fast = bpm > 100 && meter !== '6/8', step = fast ? 1 : 0.5, pat = bar === 4 ? (fast ? [0, 2, 1, 2] : [0, 1, 2, 1, 0, 1, 2, 1]) : fast ? [0, 1, 2] : [0, 1, 2, 1, 2, 1];
+    for (let b = first; b < lastBar; b += bar) pat.forEach((k, i) => { const t = b + i * step; const v = voice(chordAt(t)); out.push([calm([v[k], ...v], t, step), t, step]); });
+    voice(chordAt(lastBar)).forEach(x => { if (!rub(x, lastBar, bar)) out.push([x, lastBar, bar]); });
+    return out;
+  }
+  // 드럼: 48 킥, 50 스네어, 52 하이햇, 59 크래시
+  const pat = meter === '6/8' ? [48, 52, 52, 50, 52, 52] : bar === 3 ? [48, 0, 52, 0, 52, 0] : [48, 52, 50, 52, 48, 52, 50, 52];
+  for (let i = 0; i < bar && first; i++) out.push([52, i, 0.5]);   // 못갖춘마디에서는 하이햇으로 박자를 센다
+  for (let b = first, k = 0; b < lastBar; b += bar, k++) pat.forEach((m, i) => { if (m) out.push([k % 4 === 3 && i === pat.length - 1 ? 50 : m, b + i / 2, 0.5]); });
+  out.push([59, lastBar, 1]);
+  return out;
+}
+const ROLE = { mel: '멜로디', harm: '화음', bass: '베이스', arp: '반주', pad: '코드', drum: '리듬' };
+const ROLE_VOL = { mel: 1, harm: 0.75, bass: 0.9, arp: 0.6, pad: 0.55, drum: 0.5 };      // 기본 곡의 파트별 볼륨. 멜로디가 잘 들리게
 const SONGS = {};
 function addSong(id, name, cat, bpm, step, band, ch, mel) {
+  if (mel.includes('|')) {                                     // 마디 단위 악보
+    const sh = readSheet(mel, ch, step), sec = Math.round(sh.total * 60 / bpm);
+    SONGS[id] = { name, cat, bpm, sec, level: Math.min(3, Math.max(1, Math.round(sh.notes.length / sec * 1.1))),
+      parts: band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, name: ROLE[role], label: `${INST[inst]} (${ROLE[role]})`, seq: arrangePart(sh, role, step, bpm), vol: ROLE_VOL[role] }; }) };
+    return;
+  }
   const song = { name, cat, bpm, step, ch, mel };
   song.parts = band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, label: `${INST[inst]} (${ROLE[role]})`, notes: makePart(song, role), vol: ROLE_VOL[role] }; });
   song.sec = Math.round(song.parts[0].notes.reduce((t, n) => t + n[1], 0) * 60 / bpm);
@@ -2658,10 +2734,38 @@ function playSong(id, partNo = +$('partSel').value, rate = 1, key = 0) {
   const end = part.seq ? Math.max(0, ...seq.map(n => n.at + n.len)) : beat * spb;
   run = { seq, lanes: lanesOf(seq), rate, key, inst, id, title: `${song.name}, ${part.label} 파트`, pos: -3 * rate, anchor: performance.now() / 1000, paused: false, px: 200, beat: spb, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
   window.Voice?.attach(run, id, partNo);
+  startBacking(run, song.parts[partNo] ? partNo : 0);
   guiding = true; drawVisual();
   $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${run.title} (${Math.round(rate * 100)}%, ${keyText(key)})`; showRun();
   frame();
   $('pianoWrap').scrollIntoView({ block: 'end' });   // 악보까지 그려진 뒤 건반이 보이게 스크롤
+}
+// ── 아무도 맡지 않은 파트는 컴퓨터가 연주한다 ──
+function playInst(ctx, dest, inst, midi, when, len) {
+  const snap = { root: 60, len: MAX_LEN, rel: 0.15, loop: false };
+  if (inst === 'drums') return makeVoice(ctx, dest, snap, midi, when, kitBufs('drums')[KEY_MAP[midi % 12]]);
+  const hit = sfNear(inst, midi);
+  if (hit) { snap.root = hit[0]; snap.buffer = hit[1]; }
+  else { snap.buffer = presets[inst] || presets.piano; snap.root = presetRoot[inst] || 60; snap.loop = sustainedPresets.has(inst); }
+  endVoice(makeVoice(ctx, dest, snap, midi, when), when + Math.max(0.05, len), 0.15);
+}
+function startBacking(me, partNo) {
+  const song = SONGS[me.id], ctx = getCtx(), spb = 60 / song.bpm;
+  const lines = song.parts.map(p => { let t = 0; return p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]); });
+  song.parts.forEach(p => sfLoad(p.inst));
+  let gains = null, done = -Infinity;
+  const mute = () => { if (!gains) return; const old = gains; gains = null; old.forEach(g => { g.gain.setTargetAtTime(0, ctx.currentTime, 0.03); setTimeout(() => g.disconnect(), 400); }); };
+  me.backTimer = setInterval(() => {
+    if (run !== me) { clearInterval(me.backTimer); return mute(); }
+    if (me.paused || !$('backOn').checked) { mute(); done = songNow(); return; }
+    if (!gains) { const k = me.room ? 1 : $('volume').value / 0.7; gains = song.parts.map(p => { const g = ctx.createGain(); g.gain.value = 0.7 * k * (p.vol ?? 1); g.connect(mixIn); return g; }); }
+    const now = songNow(), until = now + 0.2 * me.rate;
+    song.parts.forEach((p, i) => {
+      if (i === partNo || (me.room && taken.some(t => t.part === i))) return;      // 사람이 맡은 파트. 도중에 나가면 컴퓨터가 이어받는다
+      for (const n of lines[i]) { const at = n[1] * spb; if (at >= done && at < until && at > now - 0.05) playInst(ctx, gains[i], p.inst, shiftNote(n[0], me.key, p.inst), ctx.currentTime + Math.max(0, (at - now) / me.rate), n[2] * spb / me.rate); }
+    });
+    done = until;
+  }, 40);
 }
 function judge(text, color) { run.msg = text; run.color = color; run.msgAt = performance.now(); }
 function hitNote(midi) {                   // 누른 순간과 가장 가까운 같은 글자의 음을 판정
@@ -2879,11 +2983,13 @@ new MutationObserver(balanceSoon).observe($('jamPlayers'), { childList: true });
 // ===== 자판 위의 타이밍 원: 바깥 원이 키 크기로 줄어드는 순간에 누른다 =====
 const viewBar = document.createElement('div');
 viewBar.className = 'row';
-viewBar.innerHTML = '<label><input type="checkbox" id="instOn" checked> 악기 그림 보기</label><label><input type="checkbox" id="fallOn" checked> 낙하 노트도 보기</label><b id="judgeText" role="status"></b>';
+viewBar.innerHTML = '<label><input type="checkbox" id="instOn" checked> 악기 그림 보기</label><label><input type="checkbox" id="fallOn" checked> 낙하 노트도 보기</label><label><input type="checkbox" id="backOn" checked> 빈 파트는 컴퓨터가 연주</label><b id="judgeText" role="status"></b>';
 $('fall').before(viewBar);
 $('instOn').checked = store.get('instOn') !== '0';
 $('instOn').onchange = () => { store.set('instOn', $('instOn').checked ? '1' : '0'); $('instOn').blur(); drawVisual(); };
 drawVisual();
+$('backOn').checked = store.get('backOn') !== '0';
+$('backOn').onchange = () => { store.set('backOn', $('backOn').checked ? '1' : '0'); $('backOn').blur(); };
 $('fallOn').onchange = () => { $('fallOn').blur(); if (run) $('fall').hidden = !$('fallOn').checked; };
 function drawRings(now) {
   const AHEAD = 1.2;                                     // 1.2초 전부터 원이 보인다
@@ -2917,9 +3023,10 @@ for (const [id, name] of Object.entries(INST)) {
 function sfLoad(inst) {
   if (!SF[inst] || sfBank[inst]) return;
   const bank = sfBank[inst] = new Map(), ctx = getCtx(), names = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
-  for (let m = 48; m <= 99; m += 3) {
+  const down = LOW.has(inst) ? 12 : 0;
+  for (let m = 48 - down; m <= 99 - down; m += 3) {
     fetch(`https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/${SF[inst]}-mp3/${names[m % 12]}${Math.floor(m / 12) - 1}.mp3`)
-      .then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(d => ctx.decodeAudioData(d)).then(buf => bank.set(m, buf))
+      .then(r => r.ok ? r.arrayBuffer() : Promise.reject()).then(d => ctx.decodeAudioData(d)).then(buf => bank.set(m + down, buf))
       .catch(() => { if (!bank.size) setTimeout(() => delete sfBank[inst], 5000); });
   }
 }
@@ -3015,9 +3122,9 @@ function drawStaff(now) {
   }
 }
 </script>
-<script src="voice.js?v=20261224e"></script>
-<script src="editor.js?v=20261224e"></script>
-<script src="mykit.js?v=20261224e"></script>
+<script src="voice.js?v=20261224f"></script>
+<script src="editor.js?v=20261224f"></script>
+<script src="mykit.js?v=20261224f"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {
