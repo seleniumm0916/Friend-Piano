@@ -2222,10 +2222,10 @@ function roomUI() {
   songUI();
   $('rmBtn').textContent = rmState.on ? '정지' : '시작';
   $('rmInfo').textContent = amHost ? '내가 방장입니다. 메트로놈은 모두에게 적용됩니다.' : '메트로놈은 방장이 설정합니다.';
-  if (myCard && amHost) myCard.firstChild.textContent += ' 👑';
+  if (myCard && amHost && !myCard.firstChild.textContent.endsWith('👑')) myCard.firstChild.textContent += ' 👑';
   peers.forEach((p, id) => {
     if (!p.card) return;
-    if (id === hostId) p.card.firstChild.textContent += ' 👑';
+    if (id === hostId && !p.card.firstChild.textContent.endsWith('👑')) p.card.firstChild.textContent += ' 👑';
     let foot = p.card.querySelector('.foot');
     if (!foot) { foot = document.createElement('div'); foot.className = 'foot'; p.card.appendChild(foot); }
     if (p.row && p.row.parentNode !== foot) foot.prepend(p.row);
@@ -2434,9 +2434,12 @@ function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 2) {
   SONGS[id] = song;
 }
 for (const song of window.SONG_LIST || []) addSong(...song);
+const speedOpts = [50, 60, 70, 80, 90, 100, 120].map(v => `<option value="${v}"${v === 100 ? ' selected' : ''}>${v}%</option>`).join('');
+const keyText = v => v ? `${v > 0 ? '+' : ''}${v}반음` : '원래 조';
+const keyOpts = Array.from({ length: 13 }, (_, i) => i - 6).map(v => `<option value="${v}"${v ? '' : ' selected'}>${keyText(v)}</option>`).join('');
 const songBox = document.createElement('div');
 songBox.innerHTML = `<h3>합주곡</h3><div class="row"><select id="songSel" aria-label="곡"><option value="">자유 연주</option>${Object.entries(SONGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select>
-<button id="findBtn">🔍 곡 찾기</button><button id="pickBtn"></button><label>속도 <select id="speedSel" disabled>${[50, 60, 70, 80, 90, 100, 120].map(v => `<option value="${v}"${v === 100 ? ' selected' : ''}>${v}%</option>`).join('')}</select></label><select id="partSel" aria-label="파트"></select><button id="readyBtn">준비</button></div>
+<button id="findBtn">🔍 곡 찾기</button><button id="pickBtn"></button><label>속도 <select id="speedSel" disabled>${speedOpts}</select></label><label>조옮김 <select id="keySel" disabled>${keyOpts}</select></label><select id="partSel" aria-label="파트"></select><button id="readyBtn">준비</button></div>
 <p class="sub" id="songInfo"></p><div id="suggests" class="row"></div><div id="guide" hidden><b id="guideText"></b><div id="vkb"></div></div>`;
 $('jamBox').insertBefore(songBox, $('jamPlayers'));
 let run = null, raf = 0;
@@ -2458,7 +2461,16 @@ $('partSel').onchange = () => jamSend({ t: 'part', part: +$('partSel').value });
 $('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
 const keyName = midi => midiToLabel[midi] || '';
 function stopGuide() { cancelAnimationFrame(raf); run = null; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
-function playSong(id, partNo = +$('partSel').value, rate = 1) {
+// 조옮김: 건반 범위를 벗어난 음은 옥타브를 접는다. 드럼은 음높이가 악기 종류라서 그대로 둔다
+function shiftNote(midi, key, inst) {
+  if (!midi || !key || inst === 'drums') return midi;
+  const range = Object.keys(midiToLabel).map(Number), lo = Math.min(...range), hi = Math.max(...range);
+  let m = midi + key;
+  while (m > hi) m -= 12;
+  while (m < lo) m += 12;
+  return m;
+}
+function playSong(id, partNo = +$('partSel').value, rate = 1, key = 0) {
   const song = SONGS[id], part = song.parts[partNo] || song.parts[0], inst = part.inst;
   sfLoad(inst);
   stopGuide();
@@ -2466,13 +2478,13 @@ function playSong(id, partNo = +$('partSel').value, rate = 1) {
   $('soundSel').value = inst; $('soundSel').dispatchEvent(new Event('change'));
   let beat = 0;
   const bpm = song.bpm * rate;
-  const seq = part.notes.map(([midi, len]) => { const n = { midi, at: beat * 60 / bpm, dur: len * 60 / bpm }; beat += len; return n; }).filter(n => n.midi);
+  const seq = part.notes.map(([midi, len]) => { const n = { midi: shiftNote(midi, key, inst), at: beat * 60 / bpm, dur: len * 60 / bpm }; beat += len; return n; }).filter(n => n.midi);
   const t0 = performance.now() / 1000 + 3, end = beat * 60 / bpm;
   const lanes = [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
   run = { seq, lanes, t0, px: 200 * rate, beat: 60 / bpm, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
   window.Voice?.attach(run, id, partNo);
   guiding = true; drawVisual();
-  $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${song.name}, ${part.label} 파트`;
+  $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${song.name}, ${part.label} 파트 (${Math.round(rate * 100)}%, ${keyText(key)})`;
   $('fall').scrollIntoView({ block: 'nearest' });
   frame();
 }
@@ -2537,21 +2549,22 @@ function finishRun() {
   $('fallResult').textContent = `결과: ${r.score}점, 정확도 ${acc}% (PERFECT ${r.perfect}, GOOD ${r.good}, MISS ${r.miss}, 최대 ${r.best}콤보)`;
   if (jamMe) jamSend({ t: 'score', score: r.score, acc });
 }
+$('keySel').onchange = () => { $('keySel').blur(); jamSend({ t: 'key', v: +$('keySel').value }); };
 $('speedSel').onchange = () => jamSend({ t: 'speed', v: +$('speedSel').value });
 $('pickBtn').onclick = () => jamSend({ t: hostId === jamMe ? 'pick' : 'suggest', id: $('songSel').value });
 $('readyBtn').onclick = () => { $('readyBtn').blur(); getCtx(); amReady = !amReady; jamSend({ t: 'ready', on: amReady, part: myPart() }); };
-function songUI() { $('speedSel').disabled = hostId !== jamMe; $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong || (myPart() < 0 && freePart()); }
+function songUI() { $('partSel').hidden = $('readyBtn').hidden = !curSong; $('keySel').disabled = hostId !== jamMe; $('speedSel').disabled = hostId !== jamMe; $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong || (myPart() < 0 && freePart()); }
 function songMsg(m) {
   if (m.t === 'song') {
     if (m.id !== curSong) { amReady = false; stopGuide(); $('songSel').value = m.id; }
-    curSong = m.id; taken = m.taken || []; $('speedSel').value = m.speed || 100; if (!m.ready) amReady = false;
+    curSong = m.id; taken = m.taken || []; $('speedSel').value = m.speed || 100; $('keySel').value = m.key || 0; if (!m.ready) amReady = false;
     renderParts();
     $('songInfo').textContent = m.id ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '자유 연주 중';
     songUI();
   } else if (m.t === 'suggest') {
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') { if (m.part >= 0) playSong(m.id, m.part, (m.speed || 100) / 100); else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
+  } else if (m.t === 'play') { if (m.part >= 0) playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }
@@ -2626,9 +2639,9 @@ $('guideText').after(fall, result);
 const solo = document.createElement('div');          // 혼자 연습
 solo.className = 'row'; solo.id = 'soloBar';
 solo.innerHTML = `<select id="soloSong" aria-label="연습곡">${Object.entries(SONGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select>
-<select id="soloPart" aria-label="파트"></select><button id="soloFind">🔍 곡 찾기</button><button id="soloStart">🎮 리듬 연습 시작</button><button id="soloStop">그만</button>`;
+<select id="soloPart" aria-label="파트"></select><label>속도 <select id="soloSpeed">${speedOpts}</select></label><label>조옮김 <select id="soloKey">${keyOpts}</select></label><button id="soloFind">🔍 곡 찾기</button><button id="soloStart">🎮 리듬 연습 시작</button><button id="soloStop">그만</button>`;
 $('pianoWrap').before(solo);
-$('soloStart').onclick = () => { $('soloStart').blur(); getCtx(); result.textContent = ''; playSong($('soloSong').value, +$('soloPart').value); };
+$('soloStart').onclick = () => { $('soloStart').blur(); getCtx(); result.textContent = ''; playSong($('soloSong').value, +$('soloPart').value, +$('soloSpeed').value / 100, +$('soloKey').value); };
 $('soloStop').onclick = () => { result.textContent = ''; stopGuide(); };
 const main = document.querySelector('main'), colPlay = document.createElement('div'), colSide = document.createElement('div');
 colPlay.id = 'colPlay'; colSide.id = 'colSide';
@@ -2791,13 +2804,22 @@ function drawStaff(now) {
   #focusRoom { flex:1; min-height:0; overflow:auto; background:var(--panel); color:var(--ink); border-radius:10px; padding:12px; }
   #focusRoom h3 { margin:0 0 8px; }
   #focusList button { display:flex; justify-content:space-between; gap:12px; width:100%; margin-top:6px; }
-  #focusView #piano { height:clamp(180px, 45vh, 420px); }`;
+  #focusView #piano { height:clamp(180px, 45vh, 420px); }
+  #focusTools { display:flex; flex-wrap:wrap; gap:8px; align-items:end; background:var(--panel); color:var(--ink); border-radius:10px; padding:8px; }
+  #focusTools .row { display:contents; }
+  #focusView #fall { width:100%; flex:1 1 0; min-height:160px; object-fit:contain; background:#141c2b; }
+  #focusView { padding-bottom:64px !important; }
+  #focusView #pianoWrap { flex:none; }
+  #focusView:has(#fall:not([hidden])) #piano { height:clamp(130px, 22vh, 300px); }
+  #focusView:has(#fall:not([hidden])) #focusRoom { display:none; }`;
   document.head.appendChild(css);
   const make = (tag, id, text) => { const el = document.createElement(tag); if (id) el.id = id; if (text) el.textContent = text; return el; };
   const view = make('div', 'focusView'), room = make('div', 'focusRoom'), title = make('h3'), nick = make('input'), list = make('div', 'focusList');
   const openBtn = make('button', 'focusBtn', '⛶ 몰입 모드'), exitBtn = make('button', 'focusExit', '✕ 나가기 (Esc)');
+  const tools = make('div', 'focusTools');
+  tools.addEventListener('change', e => e.target.blur());   // 고른 뒤 자판 연주가 바로 되게
   nick.placeholder = '닉네임'; nick.maxLength = 12; nick.setAttribute('aria-label', '닉네임');
-  room.append(title, nick, list); view.append(exitBtn, room); view.hidden = true; document.body.appendChild(view);
+  room.append(title, nick, list); view.append(exitBtn, tools, room); view.hidden = true; document.body.appendChild(view);
   $('pianoWrap').before(openBtn);
 
   let moved = [], timer = null;
@@ -2833,7 +2855,9 @@ function drawStaff(now) {
     if (!view.hidden) return;
     getCtx();
     view.hidden = false; nick.value = $('nick').value;
-    for (const id of ['setBarPlay', 'scrollBtns', 'pianoWrap']) move($(id), view, room);
+    for (const id of ['modeSel', 'soundSel']) move($(id).closest('label') || $(id), tools);
+    move($('soloBar'), tools);
+    for (const id of ['fall', 'fallResult', 'setBarPlay', 'scrollBtns', 'pianoWrap']) move($(id), view, room);
     move($('jamPlayers'), room);
     refresh(); timer = setInterval(refresh, 3000);
     const full = document.documentElement.requestFullscreen;
