@@ -193,6 +193,8 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 .song { display: grid; grid-template-columns: 1fr auto; width: 100%; text-align: left; margin-bottom: 6px; }
 .song small { grid-column: 1 / -1; color: var(--sub); }
 .song span { color: #c98a00; }
+#staff { display: block; width: 100%; max-width: 760px; height: auto !important; aspect-ratio: 900 / 210; margin: 6px auto; border: 1px solid var(--line); border-radius: 10px; }
+#staff[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -2249,15 +2251,15 @@ function makePart(song, role) {                 // 멜로디와 코드로 파트
     else if (role === 'arp') out.push([c[[0, 1, 2, 1][t % 4]] + 12, 1]);
     else out.push([t % 2 ? 50 : 48, 0.5], [52, 0.5]);
   }
-  return [...out, ...out];                      // 두 번 반복해서 곡을 길게
+  return Array.from({ length: song.rep }, () => out).flat();                      // 두 번 반복해서 곡을 길게
 }
 const ROLE = { mel: '멜로디', harm: '화음', bass: '베이스', arp: '반주', drum: '리듬' };
 const SONGS = {};
-function addSong(id, name, cat, bpm, step, band, ch, mel) {
-  const song = { name, cat, bpm, step, ch, mel };
+function addSong(id, name, cat, bpm, step, band, ch, mel, rep = 2) {
+  const song = { name, cat, bpm, step, ch, mel, rep };
   song.parts = band.split(' ').map(x => { const [inst, role] = x.split(':'); return { inst, role, label: `${INST[inst]} (${ROLE[role]})`, notes: makePart(song, role) }; });
   song.sec = Math.round(song.parts[0].notes.reduce((t, n) => t + n[1], 0) * 60 / bpm);
-  song.level = Math.min(3, Math.max(1, Math.round(parseMel(mel).filter(n => n[0]).length / (song.sec / 2) * 1.3)));
+  song.level = Math.min(3, Math.max(1, Math.round(parseMel(mel).filter(n => n[0]).length / (song.sec / rep) * 1.3)));
   SONGS[id] = song;
 }
 addSong('star', '작은 별', '동요', 100, 2, 'violin:mel piano:arp', 'C C F C F C G C C F C G C F C G C C F C F C G C', "c c g g a a g2 f f e e d d c2 g g f f e e d2 g g f f e e d2 c c g g a a g2 f f e e d d c2");
@@ -2268,7 +2270,14 @@ addSong('london', '런던 다리', '동요', 110, 4, 'accordion:mel bass:bass dr
 addSong('row', '노를 저어라', '동요', 100, 3, 'trumpet:mel marimba:arp', 'C', "c1.5 c1.5 c d.5 e1.5 e d.5 e f.5 g3 c'.5 c'.5 c'.5 g.5 g.5 g.5 e.5 e.5 e.5 c.5 c.5 c.5 g f.5 e d.5 c3");
 addSong('ode', '환희의 송가', '클래식', 108, 4, 'violin:mel flute:harm cello:bass piano:arp trumpet:harm drums:drum', 'C G C G C G C C G C G C C G C C', "e e f g g f e d c c d e e1.5 d.5 d2 e e f g g f e d c c d e d1.5 c.5 c2 d d e c d e.5 f.5 e c d e.5 f.5 e d c d g,2 e e f g g f e d c c d e d1.5 c.5 c2");
 addSong('canon', '캐논 (쉬운 편곡)', '클래식', 80, 2, 'violin:mel strings:harm cello:bass harp:arp', 'C G Am Em F C F G', "e2 d2 c2 b,2 a,2 g,2 a,2 b,2 c' b a g f e f g e g c' b a c' b g");
-addSong('jingle', '징글벨', '캐럴', 120, 4, 'trumpet:mel xylophone:harm bass:bass piano:arp drums:drum', 'C C C C F C G G C C C C F C G C', "e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 e d d e d2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 g g f d c4");
+addSong('jingle', '징글벨 (전곡)', '캐럴', 130, 4, 'trumpet:mel xylophone:harm bass:bass piano:arp drums:drum', 'C C C F F G G C C C C F F G G C C C C C F C G G C C C C F C G C',
+  "g, e d c g,3 g,.5 g,.5 g, e d c a,4 a, f e d b,4 g g f d e4 g, e d c g,4 g, e d c a,3 a, a, f e d g g g g a g f d c2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 e d d e d2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 g g f d c4", 1);
+addSong('wish', '위 위시 유 어 메리 크리스마스 (전곡)', '캐럴', 120, 3, 'violin:mel flute:harm cello:bass accordion:arp', 'C C F Dm G Em Am F C',
+  "-2 g, c c.5 d.5 c.5 b,.5 a, a, a, d d.5 e.5 d.5 c.5 b, g, g, e e.5 f.5 e.5 d.5 c a, g,.5 g,.5 a, d b, c2 g, c c c b,2 b, c b, a, g,2 d e d c g g, g,.5 g,.5 a, d b, c2 g, c c.5 d.5 c.5 b,.5 a, a, a, d d.5 e.5 d.5 c.5 b, g, g, e e.5 f.5 e.5 d.5 c a, g,.5 g,.5 a, d b, c3", 1);
+addSong('deck', '덱 더 홀스 (전곡)', '캐럴', 120, 4, 'clarinet:mel trumpet:harm bass:bass guitar:arp drums:drum', 'C C G C C C G C G C Dm G C C G C',
+  "g1.5 f.5 e d c d e c d.5 e.5 f.5 d.5 e1.5 d.5 c b, c2 g1.5 f.5 e d c d e c d.5 e.5 f.5 d.5 e1.5 d.5 c b, c2 d1.5 e.5 f d e1.5 f.5 g d e.5 f#.5 g a.5 b.5 c' b a g2 g1.5 f.5 e d c d e c a.5 a.5 a.5 a.5 g1.5 f.5 e d c2", 1);
+addSong('joy', '기쁘다 구주 오셨네 (전곡)', '캐럴', 100, 4, 'trumpet:mel strings:harm cello:bass harp:arp', 'C G C G C F G C C C C G C G F C',
+  "c' b.75 a.25 g1.5 f.5 e d c2 g.5 a1.5 a.5 b1.5 b.5 c'3 c'.5 c'.5 b.5 a.5 g.5 g.75 f.25 e.5 c'.5 c'.5 b.5 a.5 g.5 g.75 f.25 e.5 e.5 e.5 e.5 e.5 e.25 f.25 g1.5 f.25 e.25 d.5 d.5 d.5 d.25 e.25 f1.5 e.25 d.25 c.5 c' a.5 g.75 f.25 e.5 f.5 e d c2", 1);
 addSong('silent', '고요한 밤', '캐럴', 90, 3, 'flute:mel strings:harm harp:arp', 'C C C C G G C C F F C C F F C C G G C C C G C C', "g1.5 a.5 g e3 g1.5 a.5 g e3 d'2 d' b3 c'2 c' g3 a2 a c'1.5 b.5 a g1.5 a.5 g e3 a2 a c'1.5 b.5 a g1.5 a.5 g e3 d'2 d' f'1.5 d'.5 b c'3 e'3 c'1.5 g.5 e g1.5 f.5 d c3");
 addSong('saints', '성자의 행진', '민요', 120, 4, 'trumpet:mel alto_sax:harm clarinet:harm guitar:arp bass:bass drums:drum', 'C C C C C C C G C C F F C G C C', "- c e f g4 - c e f g4 - c e f g2 e2 c2 e2 d4 - e e d c3 c e2 g g g f3 - e f g2 e2 c2 d2 c4");
 addSong('grace', '어메이징 그레이스', '민요', 85, 3, 'alto_sax:mel accordion:harm cello:bass', 'C C C F C C C G G C C F C C G C C', "-2 g, c2 e.5 c.5 e2 d c2 a, g,2 g, c2 e.5 c.5 e2 d g3 -2 e g2 e.5 c.5 e2 d c2 a, g,2 g, c2 e.5 c.5 e2 d c3");
@@ -2282,7 +2291,7 @@ let run = null, raf = 0;
 let curSong = '', amReady = false, guideTimer = null;
 $('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
 const keyName = midi => midiToLabel[midi] || '';
-function stopGuide() { cancelAnimationFrame(raf); run = null; guiding = false; if ($('fall')) $('fall').hidden = true; drawVisual(); }
+function stopGuide() { cancelAnimationFrame(raf); run = null; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
 function playSong(id, partNo = +$('partSel').value) {
   const song = SONGS[id], part = song.parts[partNo] || song.parts[0], inst = part.inst;
   sfLoad(inst);
@@ -2290,10 +2299,10 @@ function playSong(id, partNo = +$('partSel').value) {
   $('modeSel').value = $('modeSel').options[0].value; $('modeSel').dispatchEvent(new Event('change'));
   $('soundSel').value = inst; $('soundSel').dispatchEvent(new Event('change'));
   let beat = 0;
-  const seq = part.notes.map(([midi, len]) => { const n = { midi, at: beat * 60 / song.bpm }; beat += len; return n; }).filter(n => n.midi);
+  const seq = part.notes.map(([midi, len]) => { const n = { midi, at: beat * 60 / song.bpm, dur: len * 60 / song.bpm }; beat += len; return n; }).filter(n => n.midi);
   const t0 = performance.now() / 1000 + 3, end = beat * 60 / song.bpm;
   const lanes = [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
-  run = { seq, lanes, t0, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
+  run = { seq, lanes, t0, beat: 60 / song.bpm, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
   guiding = true; drawVisual();
   $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${song.name}, ${part.label} 파트`;
   $('fall').scrollIntoView({ block: 'nearest' });
@@ -2327,10 +2336,11 @@ function frame() {
     if (!n.done && now - n.at > 0.2) { n.done = true; n.missed = true; run.miss++; run.combo = 0; judge('MISS', '#ff6b7a'); }
     if (!n.done && !soon) soon = n;
     const y = line - (n.at - now) * 200;             // 1초에 200px씩 내려온다
-    if (n.done || y < -20 || y > H) continue;
+    const h = Math.max(26, n.dur * 200 - 6);        // 블록 길이 = 음 길이
+    if (n.done || y < 0 || y - h > H) continue;
     const x = left + run.lanes.indexOf(keyName(n.midi)) * w;
-    g.fillStyle = '#ffb454'; g.fillRect(x + 6, y - 16, w - 14, 32);
-    g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y + 1);
+    g.fillStyle = '#ffb454'; g.fillRect(x + 6, y - h, w - 14, h);
+    g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
   }
   $('vkb').querySelectorAll('[data-k]').forEach(k => k.classList.toggle('now', !!soon && soon.at - now < 0.6 && keyName(soon.midi) === k.dataset.k));
   g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'left'; g.fillText(`${run.score}점  ${run.combo} 콤보`, 14, 26);
@@ -2338,6 +2348,7 @@ function frame() {
   if (now < 0) { g.font = 'bold 90px sans-serif'; g.fillText(Math.ceil(-now), W / 2, H / 2); }
   else if (performance.now() - run.msgAt < 600) { g.fillStyle = run.color; g.font = 'bold 54px sans-serif'; g.fillText(run.msg, W / 2, H / 2); }
   drawRings(now);
+  drawStaff(now);
   if (now > run.end + 1) return finishRun();
   raf = requestAnimationFrame(frame);
 }
@@ -2545,6 +2556,45 @@ $('soloSong').onchange = () => fillParts($('soloPart'), $('soloSong').value);
 $('songSel').addEventListener('change', () => fillParts($('partSel'), $('songSel').value));
 window.addEventListener('keydown', e => { if (find.open && e.key !== 'Escape') e.stopImmediatePropagation(); }, true);
 fillParts($('soloPart'), $('soloSong').value);
+
+// ===== 오선지 악보: 음표 아래에 계이름(도레미 / Do Re Mi) =====
+const staff = document.createElement('canvas'), staffBar = document.createElement('span');
+staff.id = 'staff'; staff.width = 900; staff.height = 210; staff.hidden = true;
+staffBar.innerHTML = '<label><input type="checkbox" id="staffOn" checked> 악보 보기</label> <select id="solLang" aria-label="계이름 표기"><option value="ko">도 레 미</option><option value="en">Do Re Mi</option></select>';
+viewBar.insertBefore(staffBar, $('judgeText'));
+$('fall').before(staff);
+$('solLang').value = store.get('solLang') || 'ko';
+$('solLang').onchange = () => { store.set('solLang', $('solLang').value); $('solLang').blur(); };
+$('staffOn').onchange = () => $('staffOn').blur();
+const SOL = { ko: ['도', '레', '미', '파', '솔', '라', '시'], en: ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Ti'] };
+function drawStaff(now) {
+  staff.hidden = !$('staffOn').checked;
+  if (staff.hidden) return;
+  const g = staff.getContext('2d'), W = staff.width, NOW = 150, PX = 130, yOf = step => 140 - (step - 30) * 7;   // 30 = 맨 아랫줄 E4
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, staff.height);
+  g.strokeStyle = g.fillStyle = '#222'; g.lineWidth = 1.5; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const stroke = (x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  for (let i = 0; i < 5; i++) stroke(10, 140 - i * 14, W - 10, 140 - i * 14);
+  g.font = '86px serif'; g.fillText('𝄞', 42, 112);
+  g.fillStyle = 'rgba(47, 224, 189, .35)'; g.fillRect(NOW - 14, 40, 28, 140);
+  for (const n of run.seq) {
+    const x = NOW + (n.at - now) * PX;
+    if (x < 90 || x > W - 15) continue;
+    const pc = n.midi % 12, idx = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][pc], step = (Math.floor(n.midi / 12) - 1) * 7 + idx, y = yOf(step);
+    const beats = n.dur / run.beat, color = n.missed ? '#c62f43' : n.done ? '#0b8f78' : '#222';
+    g.strokeStyle = g.fillStyle = color;
+    for (let l = 28; l >= step; l -= 2) stroke(x - 13, yOf(l), x + 13, yOf(l));
+    for (let l = 40; l <= step; l += 2) stroke(x - 13, yOf(l), x + 13, yOf(l));
+    g.beginPath(); g.ellipse(x, y, 9, 6.5, -0.3, 0, 7); if (beats >= 2) g.stroke(); else g.fill();
+    const up = step < 34, sx = up ? x + 8 : x - 8, end = up ? y - 38 : y + 38;
+    if (beats < 4) stroke(sx, y, sx, end);
+    if (beats < 1) stroke(sx, end, sx + 10, end + (up ? 12 : -12));            // 8분음표 꼬리
+    if (beats === 1.5 || beats === 3 || beats === 0.75) { g.beginPath(); g.arc(x + 15, y - 3, 2.5, 0, 7); g.fill(); }
+    g.font = '20px sans-serif';
+    if ([1, 3, 6, 8, 10].includes(pc)) g.fillText('♯', x - 18, y);
+    g.font = 'bold 20px sans-serif'; g.fillText(SOL[$('solLang').value][idx], x, 195);
+  }
+}
 </script>
 </body>
 </html>
