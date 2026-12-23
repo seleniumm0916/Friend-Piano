@@ -1,5 +1,13 @@
 // 합주곡 목록: [id, 이름, 분류, 빠르기, 화음당 박, '악기:역할', '코드', 멜로디, 반복 횟수(생략=2)]
 window.SONG_LIST = [
+  ["canonrock", "캐논 록 (새 편곡)", "클래식", 110, 2, "distguitar:mel eguitar:arp ebass:bass drums:drum strings:harm", "C G Am Em F C F G", "e2 d2 c2 b,2 a,2 g,2 a,2 b,2 c.5 e.5 g.5 e.5 b,.5 d.5 g.5 d.5 c.5 e.5 a.5 e.5 b,.5 e.5 g.5 e.5 a,.5 c.5 f.5 c.5 g,.5 c.5 e.5 c.5 a,.5 c.5 f.5 a.5 g.5 f.5 e.5 d.5 e.75 e.75 e.5 d.75 d.75 d.5 c.75 c.75 c.5 b,.75 b,.75 b,.5 a,.75 a,.75 a,.5 g,.75 g,.75 g,.5 a,.75 a,.75 a,.5 b,.5 c.5 d.5 g.5 c2", 1],
+  ["noel", "저 들 밖에 한밤중에", "캐럴", 90, 3, "englishhorn:mel harp:arp cello:bass", "C C C F C F C C C", "e.5 d.5 c1.5 d.5 e.5 f.5 g2 a.5 b.5 c' b a g2 a.5 b.5 c' b a g a b c' g f e2"],
+  ["angels", "천사들의 노래가 (앞부분)", "캐럴", 105, 4, "choir:mel organ:harm tuba:bass", "C C C G", "e e e g g1.5 f.5 e2 e d e g e1.5 d.5 c2"],
+  ["wenceslas", "선한 왕 웬체슬라스", "캐럴", 110, 4, "horn:mel strings:harm bassoon:bass", "C C G C", "c c c d c c g,2 a, g, a, b, c2 c2"],
+  ["dingdong", "딩동 즐거운 종소리", "캐럴", 110, 4, "glock:mel harpsichord:arp bassoon:bass", "C G C C", "c c d c b, a, g,2 g, a, c c b, c2 c2"],
+  ["yankee", "양키 두들", "민요", 115, 4, "piccolo:mel banjo:arp tuba:bass drums:drum", "C G C G C F G C", "c c d e c e d g, c c d e c2 b,2 c c d e f e d c b, g, a, b, c2 c2"],
+  ["macdonald", "맥도날드 아저씨 농장", "동요", 110, 4, "fiddle:mel steelguitar:arp bass:bass", "C C C C", "c c c g, a, a, g,2 e e d d c4"],
+  ["skiploo", "스킵 투 마이 루", "동요", 115, 4, "panflute:mel koto:arp ebass:bass", "C C G G C C G C", "e e c c e e g2 d d b, b, d d f2 e e c c e e g2 d e f e.5 d.5 c2 c2"],
   ['jingle', '징글벨 (전곡)', '캐럴', 130, 4, 'trumpet:mel xylophone:harm bass:bass piano:arp drums:drum', 'C C C F F G G C C C C F F G G C C C C C F C G G C C C C F C G C',
   "g, e d c g,3 g,.5 g,.5 g, e d c a,4 a, f e d b,4 g g f d e4 g, e d c g,4 g, e d c a,3 a, a, f e d g g g g a g f d c2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 e d d e d2 g2 e e e2 e e e2 e g c1.5 d.5 e4 f f f1.5 f.5 f e e e.5 e.5 g g f d c4", 1],
   ['wish', '위 위시 유 어 메리 크리스마스 (전곡)', '캐럴', 120, 3, 'violin:mel flute:harm cello:bass accordion:arp', 'C C F Dm G Em Am F C',

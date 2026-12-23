@@ -2241,7 +2241,7 @@ function clickOut(ctx) {          // 방 메트로놈은 녹음되는 길(outBus
 // ===== 파트별 합주곡 =====  음:박  (드럼: 48 킥, 50 스네어, 52 하이햇)
 // 악보: 음이름(c~b), '#', 위/아래 옥타브(' ,), 박 길이(생략=1), '-'는 쉼표
 const INST = { piano: '피아노', violin: '바이올린', cello: '첼로', flute: '플루트', clarinet: '클라리넷', trumpet: '트럼펫', alto_sax: '색소폰',
-  guitar: '기타', bass: '베이스', marimba: '마림바', xylophone: '실로폰', harp: '하프', accordion: '아코디언', organ: '오르간', celesta: '첼레스타', glock: '글로켄슈필', tubular: '튜블러 벨', horn: '호른', trombone: '트롬본', tuba: '튜바', tenorsax: '테너 색소폰', recorder: '리코더', ocarina: '오카리나', harmonica: '하모니카', banjo: '밴조', eguitar: '일렉 기타', ebass: '일렉 베이스', choir: '합창', strings: '현악 합주', drums: '드럼' };
+  guitar: '기타', bass: '베이스', marimba: '마림바', xylophone: '실로폰', harp: '하프', accordion: '아코디언', organ: '오르간', celesta: '첼레스타', glock: '글로켄슈필', tubular: '튜블러 벨', horn: '호른', trombone: '트롬본', tuba: '튜바', tenorsax: '테너 색소폰', recorder: '리코더', ocarina: '오카리나', harmonica: '하모니카', banjo: '밴조', eguitar: '일렉 기타', ebass: '일렉 베이스', choir: '합창', harpsichord: '하프시코드', piccolo: '피콜로', bassoon: '바순', englishhorn: '잉글리시 호른', sopsax: '소프라노 색소폰', barisax: '바리톤 색소폰', panflute: '팬플루트', shakuhachi: '샤쿠하치', sitar: '시타르', koto: '고토', bagpipe: '백파이프', fiddle: '피들', steelguitar: '스틸 기타', distguitar: '디스토션 기타', timpani: '팀파니', synthbrass: '신스 브라스', strings: '현악 합주', drums: '드럼' };
 const parseMel = str => str.trim().split(/\s+/).map(t => {
   const [, n, sharp, oct, len] = t.match(/^([a-g-])(#?)([',]?)([\d.]*)$/);
   let midi = n === '-' ? null : 60 + { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[n] + (sharp ? 1 : 0) + (oct === "'" ? 12 : oct === ',' ? -12 : 0);
@@ -2324,6 +2324,8 @@ function hitNote(midi) {                   // 누른 순간과 가장 가까운 
   run.score += perfect ? 100 : 60;
   judge(perfect ? 'PERFECT' : now < n.at ? 'GOOD (빠름)' : 'GOOD (늦음)', perfect ? '#5ff2d0' : '#ffe16b');
 }
+const SOL12 = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
+const HUE = ['#ff8a80', '#ff8a80', '#ffb74d', '#ffb74d', '#fff176', '#aed581', '#aed581', '#4dd0e1', '#4dd0e1', '#82b1ff', '#82b1ff', '#d1a3ff'];
 function frame() {
   if (!run) return;
   const cv = $('fall'), g = cv.getContext('2d'), W = cv.width, H = cv.height, line = H - 70, now = performance.now() / 1000 - run.t0;
@@ -2342,12 +2344,14 @@ function frame() {
     const y = line - (n.at - now) * 200;             // 1초에 200px씩 내려온다
     const h = Math.max(26, n.dur * 200 - 6);        // 블록 길이 = 음 길이
     if (y < 0 || y - h > H) continue;            // 친 음도 화면 밖으로 나갈 때까지 계속 그린다
-    const x = left + run.lanes.indexOf(keyName(n.midi)) * w, hit = n.done && !n.missed, top = y - h;
-    g.fillStyle = '#ffb454';
-    if (top < line) { g.globalAlpha = hit ? 0.35 : 1; g.fillRect(x + 6, top, w - 14, Math.min(y, line) - top); }
+    const x = left + run.lanes.indexOf(keyName(n.midi)) * w, top = y - h;
+    g.fillStyle = HUE[n.midi % 12];
+    if (n === soon) { g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(x + 4, top - 2, w - 10, h + 4); }
+    if (top < line) { g.globalAlpha = 1; g.fillRect(x + 6, top, w - 14, Math.min(y, line) - top); }
     if (y > line) { g.globalAlpha = 0.35; g.fillRect(x + 6, Math.max(top, line), w - 14, y - Math.max(top, line)); }   // 판정선에 닿은 부분
-    g.globalAlpha = hit || y > line ? 0.5 : 1;
-    g.fillStyle = hit || y > line ? '#fff' : '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
+    g.globalAlpha = y > line ? 0.5 : 1;
+    g.fillStyle = y > line ? '#fff' : '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
+    if (h >= 50) g.fillText(SOL12[n.midi % 12], x + w / 2 - 1, y - 39);
     g.globalAlpha = 1;
   }
   $('vkb').querySelectorAll('[data-k]').forEach(k => k.classList.toggle('now', !!soon && soon.at - now < 0.6 && keyName(soon.midi) === k.dataset.k));
@@ -2499,7 +2503,8 @@ function drawRings(now) {
 // ===== 실제 악기 음원: FluidR3 GM (CC BY 3.0, gleitz/midi-js-soundfonts). 3반음마다 받아서 가까운 음을 쓴다 =====
 const SF = { piano: 'acoustic_grand_piano', violin: 'violin', cello: 'cello', strings: 'string_ensemble_1', flute: 'flute', clarinet: 'clarinet', trumpet: 'trumpet',
   alto_sax: 'alto_sax', guitar: 'acoustic_guitar_nylon', bass: 'acoustic_bass', marimba: 'marimba', xylophone: 'xylophone', harp: 'orchestral_harp', accordion: 'accordion',
-  organ: 'church_organ', celesta: 'celesta', glock: 'glockenspiel', tubular: 'tubular_bells', horn: 'french_horn', trombone: 'trombone', tuba: 'tuba', tenorsax: 'tenor_sax', recorder: 'recorder', ocarina: 'ocarina', harmonica: 'harmonica', banjo: 'banjo', eguitar: 'electric_guitar_clean', ebass: 'electric_bass_finger', choir: 'choir_aahs' };
+  organ: 'church_organ', celesta: 'celesta', glock: 'glockenspiel', tubular: 'tubular_bells', horn: 'french_horn', trombone: 'trombone', tuba: 'tuba', tenorsax: 'tenor_sax', recorder: 'recorder', ocarina: 'ocarina', harmonica: 'harmonica', banjo: 'banjo', eguitar: 'electric_guitar_clean', ebass: 'electric_bass_finger', choir: 'choir_aahs',
+  harpsichord: 'harpsichord', piccolo: 'piccolo', bassoon: 'bassoon', englishhorn: 'english_horn', sopsax: 'soprano_sax', barisax: 'baritone_sax', panflute: 'pan_flute', shakuhachi: 'shakuhachi', sitar: 'sitar', koto: 'koto', bagpipe: 'bagpipe', fiddle: 'fiddle', steelguitar: 'acoustic_guitar_steel', distguitar: 'distortion_guitar', timpani: 'timpani', synthbrass: 'synth_brass_1' };
 const sfBank = {};
 for (const [id, name] of Object.entries(INST)) {
   if (id === 'drums' || $('soundSel').querySelector(`option[value="${id}"]`)) continue;
