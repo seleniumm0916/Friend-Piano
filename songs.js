@@ -1,6 +1,6 @@
 // 합주곡 목록: [id, 이름, 분류, 빠르기, 화음당 박, '악기:역할', '코드', 멜로디, 반복 횟수(생략=2)]
 window.SONG_LIST = [
-  ["canonrock", "캐논 록 (새 편곡)", "클래식", 110, 2, "distguitar:mel eguitar:arp ebass:bass drums:drum strings:harm", "C G Am Em F C F G", "e2 d2 c2 b,2 a,2 g,2 a,2 b,2 c.5 e.5 g.5 e.5 b,.5 d.5 g.5 d.5 c.5 e.5 a.5 e.5 b,.5 e.5 g.5 e.5 a,.5 c.5 f.5 c.5 g,.5 c.5 e.5 c.5 a,.5 c.5 f.5 a.5 g.5 f.5 e.5 d.5 e.75 e.75 e.5 d.75 d.75 d.5 c.75 c.75 c.5 b,.75 b,.75 b,.5 a,.75 a,.75 a,.5 g,.75 g,.75 g,.5 a,.75 a,.75 a,.5 b,.5 c.5 d.5 g.5 c2", 1],
+  ["canonrock", "캐논 록 (원곡 변주)", "클래식", 100, 2, "distguitar:mel eguitar:arp ebass:bass drums:drum strings:harm", "C G Am Em F C F G", "e2 d2 c2 b,2 a,2 g,2 a,2 b,2 c2 b,2 a,2 g,2 f,2 e,2 f,2 d,2 c e g f e c e d c a, c g f a g f e c d b, c e g g, a, f, g, e, c c' c' b g e.5 f.5 g e.5 f.5 g.5 g,.5 a,.5 b,.5 c.5 d.5 e.5 f.5 e c.5 d.5 e e,.5 f,.5 g,.5 a,.5 g,.5 f,.5 g,.5 e.5 d.5 e.5 c e.5 d.5 c b,.5 a,.5 b,.5 a,.5 g,.5 a,.5 b,.5 c.5 d.5 e.5 c e.5 d.5 c d.5 e.5 c4", 1],
   ["noel", "저 들 밖에 한밤중에", "캐럴", 90, 3, "englishhorn:mel harp:arp cello:bass", "C C C F C F C C C", "e.5 d.5 c1.5 d.5 e.5 f.5 g2 a.5 b.5 c' b a g2 a.5 b.5 c' b a g a b c' g f e2"],
   ["angels", "천사들의 노래가 (앞부분)", "캐럴", 105, 4, "choir:mel organ:harm tuba:bass", "C C C G", "e e e g g1.5 f.5 e2 e d e g e1.5 d.5 c2"],
   ["wenceslas", "선한 왕 웬체슬라스", "캐럴", 110, 4, "horn:mel strings:harm bassoon:bass", "C C G C", "c c c d c c g,2 a, g, a, b, c2 c2"],
