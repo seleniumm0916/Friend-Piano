@@ -391,7 +391,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
     <div class="row" style="margin-top:8px">
       <input type="number" id="splitN" min="2" max="32" value="5" style="width:64px" aria-label="등분 개수"><button id="evenSplitBtn">N등분</button>
       <button id="addTrimBtn">선택 구간을 조각 1개로 추가</button>
-      <button id="segApplyBtn" disabled>나눈 구간으로 조각 만들기</button>
+      <button id="segApplyBtn" disabled>나눈 구간으로 조각 추가하기</button>
       <button id="clearClipsBtn" disabled>조각 모두 지우기</button>
     </div>
     <p class="sub" id="segInfo"></p>
@@ -1544,11 +1544,11 @@ $('evenSplitBtn').onclick = () => {
   setSegs(Array.from({ length: n }, (_, i) => ({ s: trimStart + i * w, e: trimStart + (i + 1) * w })));
 };
 $('segApplyBtn').onclick = () => {
-  clips.length = 0;
-  segs.forEach((g, i) => clips.push({ name: `조각 ${i + 1}`, buffer: sliceBuffer(recordedBuffer, g.s, g.e) }));
+  const added = segs.length;                     // 기존 조각은 두고 뒤에 붙인다
+  segs.forEach(g => clips.push({ name: `조각 ${clips.length + 1}`, buffer: sliceBuffer(recordedBuffer, g.s, g.e) }));
   setSegs([]);
   clipsChanged();
-  setStatus(`소리 조각 ${clips.length}개를 만들었습니다. 위에서 "순서 모드"를 고르면 연달아 칠 수 있습니다.`);
+  setStatus(`소리 조각 ${added}개를 추가했습니다(총 ${clips.length}개). 위에서 "순서 모드"를 고르면 연달아 칠 수 있습니다.`);
 };
 $('addTrimBtn').onclick = () => {
   if (!recordedBuffer) { setStatus('먼저 녹음하거나 파일을 불러오세요.', true); return; }
@@ -2308,6 +2308,7 @@ function playSong(id, partNo = +$('partSel').value, rate = 1) {
   const t0 = performance.now() / 1000 + 3, end = beat * 60 / bpm;
   const lanes = [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
   run = { seq, lanes, t0, px: 200 * rate, beat: 60 / bpm, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
+  window.Voice?.attach(run, id, partNo);
   guiding = true; drawVisual();
   $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${song.name}, ${part.label} 파트`;
   $('fall').scrollIntoView({ block: 'nearest' });
@@ -2319,6 +2320,7 @@ function hitNote(midi) {                   // 누른 순간과 가장 가까운 
   const now = performance.now() / 1000 - run.t0, ch = keyName(midi);
   const n = run.seq.find(x => !x.done && keyName(x.midi) === ch && Math.abs(x.at - now) <= 0.2);
   if (!n) return;
+  window.Voice?.hit(n);
   n.done = true;
   const perfect = Math.abs(n.at - now) <= 0.08;
   run[perfect ? 'perfect' : 'good']++; run.combo++; run.best = Math.max(run.best, run.combo);
@@ -2342,6 +2344,7 @@ function frame() {
   for (const n of run.seq) {
     if (!n.done && now - n.at > 0.2) { n.done = true; n.missed = true; run.miss++; run.combo = 0; judge('MISS', '#ff6b7a'); }
     if (!n.done && !soon) soon = n;
+    window.Voice?.tick(n, now);
     const y = line - (n.at - now) * run.px;          // 느리게 하면 내려오는 속도도 같이 느려진다
     const h = Math.max(26, n.dur * run.px - 6);        // 블록 길이 = 음 길이
     if (y < 0 || y - h > H) continue;            // 친 음도 화면 밖으로 나갈 때까지 계속 그린다
@@ -2351,6 +2354,7 @@ function frame() {
     if (top < line) { g.globalAlpha = 1; g.fillRect(x + 6, top, w - 14, Math.min(y, line) - top); }
     if (y > line) { g.globalAlpha = n.done && !n.missed ? 0.35 : 1; g.fillRect(x + 6, Math.max(top, line), w - 14, y - Math.max(top, line)); }   // 판정선에 닿은 부분
     g.globalAlpha = 1;
+    if (n.syl) { g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.fillText(n.syl, x + w / 2 - 1, top - 16); }
     g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
     if (h >= 50) g.fillText(SOL12[n.midi % 12], x + w / 2 - 1, y - 39);
     g.globalAlpha = 1;
@@ -2613,5 +2617,6 @@ function drawStaff(now) {
   }
 }
 </script>
+<script src="voice.js"></script>
 </body>
 </html>
