@@ -144,6 +144,8 @@ wss.on('connection', (ws, req) => {
         for (const p of room.players.values()) p.ready = false;
       }
       songState(room);
+    } else if (m.t === 'ctl') {                            // 합주 일시정지·계속·멈춤은 방장만
+      if (room.host === me.id && ['pause', 'resume', 'stop'].includes(m.v)) all(room, { t: 'ctl', v: m.v });
     } else if (m.t === 'suggest') {
       if (/^[a-z]{1,12}$/.test(m.id) && now - lastFx >= 300) { lastFx = now; all(room, { t: 'suggest', id: m.id, name: me.name }); }
     } else if (m.t === 'part') {

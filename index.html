@@ -2460,7 +2460,34 @@ function renderParts() {
 $('partSel').onchange = () => jamSend({ t: 'part', part: +$('partSel').value });
 $('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
 const keyName = midi => midiToLabel[midi] || '';
-function stopGuide() { cancelAnimationFrame(raf); run = null; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
+const songNow = () => run.pos + (run.paused ? 0 : (performance.now() / 1000 - run.anchor) * run.rate);
+const lanesOf = seq => [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
+function retime(rate, paused) {          // 지금 위치를 저장한 뒤 속도·정지 상태를 바꾼다
+  if (!run || (rate === run.rate && paused === run.paused)) return;
+  run.pos = songNow(); run.anchor = performance.now() / 1000;
+  run.rate = rate; run.paused = paused;
+  run.seq.forEach(n => { n.dur = n.len / rate; });
+  showRun();
+}
+function rekey(key) {                    // 아직 안 지나간 음만 옮긴다
+  if (!run || key === run.key) return;
+  run.key = key;
+  run.seq.forEach(n => { if (!n.done) n.midi = shiftNote(n.orig, key, run.inst); });
+  run.lanes = lanesOf(run.seq);
+  showRun();
+}
+function showRun() {
+  $('soloPause').textContent = run && run.paused ? '▶ 계속' : '⏸ 일시정지';
+  if (run) $('guideText').textContent = `${run.title} (${Math.round(run.rate * 100)}%, ${keyText(run.key)})`;
+}
+// 합주 중에는 방장만 조작하고 서버를 거쳐 모두에게 적용한다
+function control(msg, local) {
+  if (!run) return;
+  if (!run.room || !jamMe) local();
+  else if (hostId === jamMe) jamSend(msg);
+  else judge('방장만 조작할 수 있어요', '#ffe16b');
+}
+function stopGuide() { cancelAnimationFrame(raf); run = null; if ($('soloPause')) $('soloPause').textContent = '⏸ 일시정지'; guiding = false; if ($('fall')) $('fall').hidden = true; if ($('staff')) $('staff').hidden = true; drawVisual(); }
 // 조옮김: 건반 범위를 벗어난 음은 옥타브를 접는다. 드럼은 음높이가 악기 종류라서 그대로 둔다
 function shiftNote(midi, key, inst) {
   if (!midi || !key || inst === 'drums') return midi;
@@ -2477,26 +2504,25 @@ function playSong(id, partNo = +$('partSel').value, rate = 1, key = 0) {
   $('modeSel').value = $('modeSel').options[0].value; $('modeSel').dispatchEvent(new Event('change'));
   $('soundSel').value = inst; $('soundSel').dispatchEvent(new Event('change'));
   let beat = 0;
-  const bpm = song.bpm * rate;
-  const seq = part.notes.map(([midi, len]) => { const n = { midi: shiftNote(midi, key, inst), at: beat * 60 / bpm, dur: len * 60 / bpm }; beat += len; return n; }).filter(n => n.midi);
-  const t0 = performance.now() / 1000 + 3, end = beat * 60 / bpm;
-  const lanes = [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
-  run = { seq, lanes, t0, px: 200 * rate, beat: 60 / bpm, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
+  const spb = 60 / song.bpm;
+  const seq = part.notes.map(([midi, len]) => { const n = { orig: midi, midi: shiftNote(midi, key, inst), at: beat * spb, len: len * spb, dur: len * spb / rate }; beat += len; return n; }).filter(n => n.midi);
+  const end = beat * spb;
+  run = { seq, lanes: lanesOf(seq), rate, key, inst, id, title: `${song.name}, ${part.label} 파트`, pos: -3 * rate, anchor: performance.now() / 1000, paused: false, px: 200, beat: spb, score: 0, combo: 0, best: 0, perfect: 0, good: 0, miss: 0, msg: '', color: '', msgAt: 0, end };
   window.Voice?.attach(run, id, partNo);
   guiding = true; drawVisual();
-  $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${song.name}, ${part.label} 파트 (${Math.round(rate * 100)}%, ${keyText(key)})`;
+  $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${run.title} (${Math.round(rate * 100)}%, ${keyText(key)})`; showRun();
   $('fall').scrollIntoView({ block: 'nearest' });
   frame();
 }
 function judge(text, color) { run.msg = text; run.color = color; run.msgAt = performance.now(); }
 function hitNote(midi) {                   // 누른 순간과 가장 가까운 같은 글자의 음을 판정
-  if (!run) return;
-  const now = performance.now() / 1000 - run.t0, ch = keyName(midi);
-  const n = run.seq.find(x => !x.done && keyName(x.midi) === ch && Math.abs(x.at - now) <= 0.2);
+  if (!run || run.paused) return;
+  const now = songNow(), ch = keyName(midi);
+  const n = run.seq.find(x => !x.done && keyName(x.midi) === ch && Math.abs(x.at - now) <= 0.2 * run.rate);
   if (!n) return;
   window.Voice?.hit(n);
   n.done = true;
-  const perfect = Math.abs(n.at - now) <= 0.08;
+  const perfect = Math.abs(n.at - now) <= 0.08 * run.rate;
   run[perfect ? 'perfect' : 'good']++; run.combo++; run.best = Math.max(run.best, run.combo);
   run.score += perfect ? 100 : 60;
   judge(perfect ? 'PERFECT' : now < n.at ? 'GOOD (빠름)' : 'GOOD (늦음)', perfect ? '#5ff2d0' : '#ffe16b');
@@ -2505,24 +2531,34 @@ const SOL12 = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#'
 const HUE = ['#ff8a80', '#ff8a80', '#ffb74d', '#ffb74d', '#fff176', '#aed581', '#aed581', '#4dd0e1', '#4dd0e1', '#82b1ff', '#82b1ff', '#d1a3ff'];
 function frame() {
   if (!run) return;
-  const cv = $('fall'), g = cv.getContext('2d'), W = cv.width, H = cv.height, line = H - 70, now = performance.now() / 1000 - run.t0;
+  const cv = $('fall'), onKeys = !!cv.closest('#focusView');   // 몰입 모드는 실제 건반 위치에 맞춰 떨어뜨린다
+  const cw = onKeys ? cv.clientWidth || 900 : 900, chh = onKeys ? cv.clientHeight || 460 : 460;
+  if (cv.width !== cw || cv.height !== chh) { cv.width = cw; cv.height = chh; }
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height, line = H - (onKeys ? 6 : 70), now = songNow();
   const w = Math.min(120, W / run.lanes.length), left = (W - w * run.lanes.length) / 2;
+  const box = cv.getBoundingClientRect();
+  const laneOf = midi => {
+    const key = onKeys && $('piano').querySelector(`[data-midi="${midi}"]`);
+    if (!key) return { x: left + run.lanes.indexOf(keyName(midi)) * w, w };
+    const r = key.getBoundingClientRect();
+    return { x: r.left - box.left, w: r.width };
+  };
   g.fillStyle = '#141c2b'; g.fillRect(0, 0, W, H);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  run.lanes.forEach((ch, i) => {
+  if (!onKeys) run.lanes.forEach((ch, i) => {
     g.fillStyle = i % 2 ? '#1d2739' : '#212d42'; g.fillRect(left + i * w, 0, w - 2, H);
     g.fillStyle = '#fff'; g.font = 'bold 30px sans-serif'; g.fillText(ch, left + i * w + w / 2, H - 30);
   });
-  g.fillStyle = '#5ff2d0'; g.fillRect(left, line - 4, w * run.lanes.length, 8);
+  g.fillStyle = '#5ff2d0'; g.fillRect(onKeys ? 0 : left, line - 4, onKeys ? W : w * run.lanes.length, 8);
   let soon = null;
   for (const n of run.seq) {
-    if (!n.done && now - n.at > 0.2) { n.done = true; n.missed = true; run.miss++; run.combo = 0; judge('MISS', '#ff6b7a'); }
+    if (!n.done && now - n.at > 0.2 * run.rate) { n.done = true; n.missed = true; run.miss++; run.combo = 0; judge('MISS', '#ff6b7a'); }
     if (!n.done && !soon) soon = n;
-    window.Voice?.tick(n, now);
+    if (!run.paused) window.Voice?.tick(n, now);
     const y = line - (n.at - now) * run.px;          // 느리게 하면 내려오는 속도도 같이 느려진다
-    const h = Math.max(26, n.dur * run.px - 6);        // 블록 길이 = 음 길이
+    const h = Math.max(26, n.len * run.px - 6);        // 블록 길이 = 음 길이
     if (y < 0 || y - h > H) continue;            // 친 음도 화면 밖으로 나갈 때까지 계속 그린다
-    const x = left + run.lanes.indexOf(keyName(n.midi)) * w, top = y - h;
+    const { x, w } = laneOf(n.midi), top = y - h;
     g.fillStyle = HUE[n.midi % 12];
     if (n === soon) { g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(x + 4, top - 2, w - 10, h + 4); }
     if (top < line) { g.globalAlpha = 1; g.fillRect(x + 6, top, w - 14, Math.min(y, line) - top); }
@@ -2536,11 +2572,12 @@ function frame() {
   $('vkb').querySelectorAll('[data-k]').forEach(k => k.classList.toggle('now', !!soon && soon.at - now < 0.6 && keyName(soon.midi) === k.dataset.k));
   g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'left'; g.fillText(`${run.score}점  ${run.combo} 콤보`, 14, 26);
   g.textAlign = 'center';
-  if (now < 0) { g.font = 'bold 90px sans-serif'; g.fillText(Math.ceil(-now), W / 2, H / 2); }
+  if (now < 0) { g.font = 'bold 90px sans-serif'; g.fillText(Math.ceil(-now / run.rate), W / 2, H / 2); }
   else if (performance.now() - run.msgAt < 600) { g.fillStyle = run.color; g.font = 'bold 54px sans-serif'; g.fillText(run.msg, W / 2, H / 2); }
+  if (run.paused) { g.fillStyle = '#fff'; g.font = 'bold 48px sans-serif'; g.fillText('일시정지', W / 2, H / 3); }
   drawRings(now);
   drawStaff(now);
-  if (now > run.end + 1) return finishRun();
+  if (now > run.end + run.rate) return finishRun();
   raf = requestAnimationFrame(frame);
 }
 function finishRun() {
@@ -2558,13 +2595,19 @@ function songMsg(m) {
   if (m.t === 'song') {
     if (m.id !== curSong) { amReady = false; stopGuide(); $('songSel').value = m.id; }
     curSong = m.id; taken = m.taken || []; $('speedSel').value = m.speed || 100; $('keySel').value = m.key || 0; if (!m.ready) amReady = false;
+    if (run && run.room && m.id === run.id) {
+      retime((m.speed || 100) / 100, run.paused); rekey(m.key || 0);
+      $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0;
+    }
     renderParts();
     $('songInfo').textContent = m.id ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '자유 연주 중';
     songUI();
+  } else if (m.t === 'ctl') {
+    if (run && run.room) { if (m.v === 'stop') stopGuide(); else retime(run.rate, m.v === 'pause'); }
   } else if (m.t === 'suggest') {
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') { if (m.part >= 0) playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
+  } else if (m.t === 'play') { if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }
@@ -2639,10 +2682,17 @@ $('guideText').after(fall, result);
 const solo = document.createElement('div');          // 혼자 연습
 solo.className = 'row'; solo.id = 'soloBar';
 solo.innerHTML = `<select id="soloSong" aria-label="연습곡">${Object.entries(SONGS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join('')}</select>
-<select id="soloPart" aria-label="파트"></select><label>속도 <select id="soloSpeed">${speedOpts}</select></label><label>조옮김 <select id="soloKey">${keyOpts}</select></label><button id="soloFind">🔍 곡 찾기</button><button id="soloStart">🎮 리듬 연습 시작</button><button id="soloStop">그만</button>`;
+<select id="soloPart" aria-label="파트"></select><label>속도 <select id="soloSpeed">${speedOpts}</select></label><label>조옮김 <select id="soloKey">${keyOpts}</select></label><button id="soloFind">🔍 곡 찾기</button><button id="soloStart">🎮 리듬 연습 시작</button><button id="soloPause">⏸ 일시정지</button><button id="soloStop">그만</button>`;
 $('pianoWrap').before(solo);
 $('soloStart').onclick = () => { $('soloStart').blur(); getCtx(); result.textContent = ''; playSong($('soloSong').value, +$('soloPart').value, +$('soloSpeed').value / 100, +$('soloKey').value); };
-$('soloStop').onclick = () => { result.textContent = ''; stopGuide(); };
+$('soloStop').onclick = () => {
+  $('soloStop').blur(); result.textContent = '';
+  if (run && run.room && jamMe && hostId === jamMe) jamSend({ t: 'ctl', v: 'stop' });
+  stopGuide();
+};
+$('soloPause').onclick = () => { $('soloPause').blur(); if (run) control({ t: 'ctl', v: run.paused ? 'resume' : 'pause' }, () => retime(run.rate, !run.paused)); };
+$('soloSpeed').onchange = () => { $('soloSpeed').blur(); const v = +$('soloSpeed').value; control({ t: 'speed', v }, () => retime(v / 100, run.paused)); };
+$('soloKey').onchange = () => { $('soloKey').blur(); const v = +$('soloKey').value; control({ t: 'key', v }, () => rekey(v)); };
 const main = document.querySelector('main'), colPlay = document.createElement('div'), colSide = document.createElement('div');
 colPlay.id = 'colPlay'; colSide.id = 'colSide';
 const kids = [...main.children];
@@ -2666,7 +2716,7 @@ $('fallOn').onchange = () => { $('fallOn').blur(); if (run) $('fall').hidden = !
 function drawRings(now) {
   const AHEAD = 1.2;                                     // 1.2초 전부터 원이 보인다
   for (const n of run.seq) {
-    const left = n.at - now, show = !n.done && left < AHEAD && left > -0.2;
+    const left = (n.at - now) / run.rate, show = !n.done && left < AHEAD && left > -0.2;
     if (!show) { if (n.ring) { n.ring.remove(); n.ring = null; } continue; }
     const key = [...$('vkb').querySelectorAll('[data-k]')].find(k => k.dataset.k === keyName(n.midi));
     if (!key) continue;
@@ -2677,7 +2727,7 @@ function drawRings(now) {
     n.ring.style.borderColor = Math.abs(left) <= 0.08 ? '#2fe0bd' : '#ff8a1f';
   }
   const fresh = performance.now() - run.msgAt < 600;
-  $('judgeText').textContent = now < 0 ? `${Math.ceil(-now)}` : `${fresh ? run.msg + ' · ' : ''}${run.score}점 ${run.combo}콤보`;
+  $('judgeText').textContent = now < 0 ? `${Math.ceil(-now / run.rate)}` : `${fresh ? run.msg + ' · ' : ''}${run.score}점 ${run.combo}콤보`;
   $('judgeText').style.color = fresh ? { PERFECT: '#0b8f78', MISS: '#c62f43' }[run.msg] || '#9a6b00' : '';
 }
 
@@ -2777,7 +2827,7 @@ function drawStaff(now) {
     const x = NOW + (n.at - now) * PX;
     if (x < 90 || x > W - 15) continue;
     const pc = n.midi % 12, idx = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][pc], step = (Math.floor(n.midi / 12) - 1) * 7 + idx, y = yOf(step);
-    const beats = n.dur / run.beat, color = n.missed ? '#c62f43' : n.done ? '#0b8f78' : '#222';
+    const beats = n.len / run.beat, color = n.missed ? '#c62f43' : n.done ? '#0b8f78' : '#222';
     g.strokeStyle = g.fillStyle = color;
     for (let l = 28; l >= step; l -= 2) stroke(x - 13, yOf(l), x + 13, yOf(l));
     for (let l = 40; l <= step; l += 2) stroke(x - 13, yOf(l), x + 13, yOf(l));
@@ -2807,10 +2857,10 @@ function drawStaff(now) {
   #focusView #piano { height:clamp(180px, 45vh, 420px); }
   #focusTools { display:flex; flex-wrap:wrap; gap:8px; align-items:end; background:var(--panel); color:var(--ink); border-radius:10px; padding:8px; }
   #focusTools .row { display:contents; }
-  #focusView #fall { width:100%; flex:1 1 0; min-height:160px; object-fit:contain; background:#141c2b; }
+  #focusView #fall { align-self:stretch; aspect-ratio:auto; max-width:none; max-height:none; width:100%; flex:1 1 0; min-height:160px; margin:0 0 -12px; padding:0; border:0; border-radius:0; background:#141c2b; }
   #focusView { padding-bottom:64px !important; }
   #focusView #pianoWrap { flex:none; }
-  #focusView:has(#fall:not([hidden])) #piano { height:clamp(130px, 22vh, 300px); }
+  #focusView:has(#fall:not([hidden])) #piano { height:clamp(130px, 26vh, 360px); }
   #focusView:has(#fall:not([hidden])) #focusRoom { display:none; }`;
   document.head.appendChild(css);
   const make = (tag, id, text) => { const el = document.createElement(tag); if (id) el.id = id; if (text) el.textContent = text; return el; };
@@ -2857,7 +2907,7 @@ function drawStaff(now) {
     view.hidden = false; nick.value = $('nick').value;
     for (const id of ['modeSel', 'soundSel']) move($(id).closest('label') || $(id), tools);
     move($('soloBar'), tools);
-    for (const id of ['fall', 'fallResult', 'setBarPlay', 'scrollBtns', 'pianoWrap']) move($(id), view, room);
+    for (const id of ['fallResult', 'setBarPlay', 'scrollBtns', 'fall', 'pianoWrap']) move($(id), view, room);
     move($('jamPlayers'), room);
     refresh(); timer = setInterval(refresh, 3000);
     const full = document.documentElement.requestFullscreen;
