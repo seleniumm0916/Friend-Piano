@@ -207,6 +207,12 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   .fx input { width:90px; }
   label.fx, label:has(> input[type=checkbox]) { flex-direction:row; align-items:center; gap:6px; }
   label.vol { flex-direction:row; }
+  @media (min-width: 1100px) {      /* 남는 높이는 짧은 열의 마지막 상자가 채운다 */
+    #cols.fill { align-items:stretch; }
+    #cols.fill > div { display:flex; flex-direction:column; }
+    #cols.fill > div > :nth-last-child(1 of :not([hidden])) { flex-grow:1; margin-bottom:0; }
+    #maker { margin-top:16px; }
+  }
   /* 참가자 카드: 이름·볼륨·버튼을 한 줄에, 작은 건반은 그 아래 */
   #jamPlayers { gap:5px; margin:6px 0; }
   #jamPlayers .card { display:grid; grid-template-columns:minmax(0, 11em) minmax(0, 1fr); align-items:center; gap:3px 10px; padding:4px 8px; border-radius:7px; }
@@ -449,7 +455,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </details>
 </main>
 
-<script src="songs.js"></script>
+<script src="songs.js?v=20261224"></script>
 <script>
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
@@ -2787,19 +2793,28 @@ for (const el of kids) {
 })();
 const pianoSec = $('pianoWrap').closest('#colPlay > *');
 if (pianoSec) { colPlay.prepend(pianoSec); pianoSec.after($('seqSec')); }   // 건반과 가이드를 맨 위에, 순서 모드 조각은 바로 아래에
-// 한쪽 열만 길어져 빈칸이 생기지 않게: 혼자일 때는 설정·녹음을 오른쪽에, 방에서는 오른쪽이 길어지므로 왼쪽에 둔다
+// 한쪽 열만 길어져 빈칸이 생기지 않게: 두 열의 실제 높이를 재서, 차이가 가장 작아지도록 설정·녹음 상자를 나눠 둔다
 const modeSec = $('modeSel').closest('section'), recSec = $('takeRecBtn').closest('section'), wide = matchMedia('(min-width: 1100px)');
-let roomSide = null;
-function balance() {
-  const side = $('jamBox').classList.contains('in') + '/' + wide.matches;
-  if (side === roomSide) return;
-  roomSide = side;
-  const inRoom = $('jamBox').classList.contains('in');
-  (inRoom || !wide.matches ? colPlay : colSide).append(modeSec);
-  (inRoom && wide.matches ? colPlay : colSide).append(recSec);
+const colH = col => [...col.children].reduce((h, el) => h + (el.offsetHeight ? el.offsetHeight + 16 : 0), 0);
+function balance(force) { cols.classList.remove('fill'); arrangeCols(force); cols.classList.add('fill'); }      // 높이는 늘리기 전 상태로 잰다
+function arrangeCols(force) {
+  if (!wide.matches) { colPlay.append(modeSec); colSide.append(recSec); return; }
+  if (!main.offsetHeight || (typeof run !== 'undefined' && run)) return;      // 곡을 치는 중에는 옮기지 않는다
+  if (!force && Math.abs(colH(colPlay) - colH(colSide)) < 200) return;        // 조금 다른 정도로는 옮기지 않는다
+  let best = null;
+  for (const [a, b] of [[colPlay, colPlay], [colPlay, colSide], [colSide, colPlay], [colSide, colSide]]) {
+    a.append(modeSec); b.append(recSec);
+    const gap = Math.abs(colH(colPlay) - colH(colSide));
+    if (!best || gap < best.gap - 1) best = { gap, a, b };
+  }
+  best.a.append(modeSec); best.b.append(recSec);
 }
-balance(); wide.addEventListener('change', balance);
-new MutationObserver(balance).observe($('jamBox'), { attributes: true, attributeFilter: ['class'] });
+let balTimer = null;
+const balanceSoon = force => { clearTimeout(balTimer); balTimer = setTimeout(() => balance(force === true), 60); };
+balance(true); wide.addEventListener('change', () => balanceSoon(true)); window.addEventListener('resize', balanceSoon); window.addEventListener('load', balanceSoon);
+$('modeSel').addEventListener('change', balanceSoon);
+new MutationObserver(() => balanceSoon(true)).observe($('jamBox'), { attributes: true, attributeFilter: ['class'] });
+new MutationObserver(balanceSoon).observe($('jamPlayers'), { childList: true });      // 친구가 들어오고 나갈 때
 
 // ===== 자판 위의 타이밍 원: 바깥 원이 키 크기로 줄어드는 순간에 누른다 =====
 const viewBar = document.createElement('div');
@@ -2940,9 +2955,9 @@ function drawStaff(now) {
   }
 }
 </script>
-<script src="voice.js"></script>
-<script src="editor.js"></script>
-<script src="mykit.js"></script>
+<script src="voice.js?v=20261224"></script>
+<script src="editor.js?v=20261224"></script>
+<script src="mykit.js?v=20261224"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {

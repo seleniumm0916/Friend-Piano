@@ -48,7 +48,7 @@
   }
   const mono = list => list.sort((a, b) => a[1] - b[1]).filter((n, i, a) => { const x = a[i + 1]; if (x) n[2] = Math.min(n[2], x[1] - n[1]); return n[2] > 0; });
 
-  function drumTrack(pcm, tempo, zero, grid) {          // 타격음: 고음·저음 에너지가 갑자기 커지는 때를 찾는다
+  function drumTrack(pcm, tempo, zero, grid, speed) {          // 타격음: 고음·저음 에너지가 갑자기 커지는 때를 찾는다
     const hop = 256, n = Math.floor(pcm.length / hop), low = new Float32Array(n), high = new Float32Array(n);
     let lp = 0, lp2 = 0, all = 0, hs = 0;
     for (let i = 0; i < n; i++) {
@@ -65,7 +65,7 @@
       const hit = (d, t) => d[i] > t * 0.22 && d[i] >= d[i + 1] && d[i] > 1.9 * Math.min(d[i - 1], d[i - 2], d[i - 3]);
       const h = hit(high, hTop), l = hit(low, lTop);
       if (!h && !l) continue;
-      const pos = Math.round((tempo.beat(i * hop / 22050) - zero) / grid) * grid;
+      const pos = Math.round((tempo.beat(i * hop / 22050 * speed) - zero) / grid) * grid;
       if (pos < 0) continue;
       const kind = l && low[i] > lTop * 0.45 ? 48 : high[i] > hTop * 0.55 ? 50 : 52, old = at.get(pos);
       if (!old || kind < old) at.set(pos, kind);
@@ -74,7 +74,8 @@
   }
 
   // notes: [{midi, start, len(초), amp}] → { bpm, tracks }
-  function arrange(notes, pcm, grid = 0.5) {
+  function arrange(notes, pcm, grid = 0.5, speed = 1) {      // speed: 배속으로 들은 소리면 그 배속. 음의 시각을 원래 빠르기로 되돌린다
+    if (speed !== 1) notes = notes.map(n => ({ ...n, start: n.start * speed, len: n.len * speed }));
     notes = notes.filter(n => n.midi >= 28 && n.midi <= 100);
     // 배음 때문에 생긴 가짜 음 제거: 같은 순간 한두 옥타브 아래에 훨씬 큰 음이 있으면 버린다
     notes = notes.filter(n => !notes.some(o => [12, 19, 24, 28].includes(n.midi - o.midi) && Math.abs(o.start - n.start) < 0.06 && o.amp > n.amp * 1.35));
@@ -125,7 +126,7 @@
       { inst: 'strings', name: '화음', notes: fit(raw(harm), 84) },
       { inst: 'guitar', name: '반주', notes: arp },
       { inst: 'bass', name: '베이스', notes: mono(fit(raw(bass), 72)) },
-      { inst: 'drums', name: '드럼', notes: pcm ? drumTrack(pcm, tempo, zero, 0.5) : [] },
+      { inst: 'drums', name: '드럼', notes: pcm ? drumTrack(pcm, tempo, zero, 0.5, speed) : [] },
     ].filter((t, i) => t.notes.length > (i ? 3 : 0));
     return { bpm: clamp(Math.round(tempo.bpm), 40, 220), tracks };
   }
@@ -253,10 +254,12 @@
         <h3>유튜브 링크</h3>
         <input type="text" id="edUrl" inputmode="url" placeholder="https://youtu.be/…" aria-label="유튜브 링크">
         <div id="edVideo" hidden></div>
+        <div class="row" style="margin-top:8px"><label>듣는 속도 <select id="edSpeed"><option value="2" selected>2배속 (빠름)</option><option value="1.5">1.5배속</option><option value="1">1배속 (가장 정확)</option></select></label>
+          <label><input type="checkbox" id="edQuiet"> 스피커 끄고 듣기</label></div>
         <button type="button" id="edGo" class="main wide">✨ AI로 자동 추가</button>
         <div class="row" id="edLive" hidden><button type="button" id="edCut" class="rec wide">여기까지만 분석하기</button><button type="button" id="edRe" class="wide">광고가 나왔어요, 지금부터 다시 담기</button></div>
         <progress id="edProg" max="1" value="0" hidden></progress>
-        <p id="edHow">버튼을 누르면 화면 공유 창이 한 번 뜹니다. <b>이 탭</b>을 고르고 <b>탭 오디오 공유</b>를 켜세요. 영상이 재생되는 동안 소리를 듣고 분석합니다. PC의 Chrome·Edge에서 됩니다.</p>
+        <p id="edHow">버튼을 누르면 화면 공유 창이 한 번 뜹니다. <b>이 탭</b>을 고르고 <b>탭 오디오 공유</b>를 켜세요. 영상이 재생되는 동안 소리를 듣고 분석합니다. 기다리는 동안 다른 탭을 봐도 되지만 이 탭은 닫지 마세요. PC의 Chrome·Edge에서 됩니다.</p>
         <h3>오디오 파일</h3>
         <p>파일은 기다리지 않고 바로 분석합니다. 휴대폰에서도 됩니다.</p>
         <label class="filebtn">MP3·WAV·M4A 고르기<input type="file" id="edAudio" accept="audio/*"></label>
@@ -572,7 +575,7 @@
   function setBusy(on) { busy = on; ['edGo', 'edAudio', 'edMidi', 'edNew'].forEach(id => { q(id).disabled = on; }); q('edProg').hidden = !on; q('edProg').value = 0; if (!on) q('edLive').hidden = true; }
   let aiLoad = null;
   const loadAI = () => aiLoad = aiLoad || new Promise((ok, no) => {
-    const s = document.createElement('script'); s.src = 'ai-model.js'; s.onload = ok;
+    const s = document.createElement('script'); s.src = 'ai-model.js?v=20261224'; s.onload = ok;
     s.onerror = () => { aiLoad = null; s.remove(); no(new Error('ai-model.js를 불러오지 못했습니다. index.html과 같은 폴더에 올렸는지 확인하세요.')); };
     document.head.appendChild(s);
   });
@@ -586,13 +589,13 @@
     for (let i = 0; i < n; i++) out[i] *= 0.9 / peak;
     return out;
   }
-  async function analyze(data, name) {
+  async function analyze(data, name, speed = 1) {
     say('AI를 준비하는 중… (처음 한 번만 조금 걸립니다)');
     await loadAI();
-    const pcm = await toPcm(data, +q('edLen').value);
+    const pcm = await toPcm(data, +q('edLen').value / speed);
     say('AI가 음을 받아 적는 중…');
     const notes = await PitchAI.transcribe(pcm, p => { q('edProg').value = p; });
-    const r = arrange(notes, pcm, +q('edGrid').value);
+    const r = arrange(notes, pcm, +q('edGrid').value, speed);
     if (!r || !r.tracks.length) throw new Error('음을 찾지 못했습니다. 악기 소리가 또렷한 곡으로 해 보세요.');
     load({ name: tidy(name).slice(0, 24), bpm: r.bpm, tracks: r.tracks }, true);
     if (save()) say(`"${S.name}"을 추가했습니다. ${r.tracks.map(t => t.name).join(', ')} 파트로 나눴어요. ▶ 듣기로 확인하고 틀린 노트를 고친 뒤 저장하세요.`);
@@ -636,7 +639,7 @@
     if (yt !== me) return me;
     me.ready = new Promise(ok => {
       me.player = new YT.Player(spotEl, { videoId: v.id, playerVars: { playsinline: 1, rel: 0, origin: location.origin }, events: {
-        onReady: ok, onStateChange: e => { if (me.onState) me.onState(e.data); },
+        onReady: ok, onPlaybackRateChange: e => { if (me.onRate) me.onRate(e.data); }, onStateChange: e => { if (me.onState) me.onState(e.data); },
         onError: e => { me.blocked = true; me.code = e.data; ok(); if (me.onState) me.onState('error'); if (yt === me && !busy) say(whyBlocked(me), true); },
       } });
     });
@@ -663,7 +666,7 @@
     say(outside ? '공유 창에서 유튜브 탭을 고르고 "탭 오디오 공유"를 켠 뒤, 그 탭에서 영상을 재생하세요.' : '공유 창에서 이 탭을 고르고 "탭 오디오 공유"를 켜세요.');
     let stream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, ...(outside ? {} : { preferCurrentTab: true }), selfBrowserSurface: 'include', systemAudio: 'include' });
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: !outside && q('edQuiet').checked }, ...(outside ? {} : { preferCurrentTab: true }), selfBrowserSurface: 'include', systemAudio: 'include' });
     } catch (e) { throw new Error(e.name === 'NotAllowedError' ? '화면 공유를 취소했습니다. 소리를 들으려면 공유가 필요합니다.' : '화면 공유를 시작하지 못했습니다.'); }
     try {
       const tracks = stream.getAudioTracks();
@@ -672,13 +675,15 @@
       stream.getTracks().forEach(t => t.stop());
       q('edLive').hidden = true;
       let title = ''; try { title = y.player.getVideoData().title; } catch (e) { /* 제목을 못 읽으면 기본 이름 */ }
-      await analyze(data, title || '유튜브 곡');
+      await analyze(data, title || '유튜브 곡', y.rate);
     } finally { stream.getTracks().forEach(t => t.stop()); }
   }
   function listenTo(tracks, y, v, outside) {
     return new Promise((ok, no) => {
-      const max = +q('edLen').value; let r = null, chunks = [], t0 = 0, over = false;
-      const begin = () => {                             // 새로 담기 시작. 앞서 담던 것은 버린다
+      const total = +q('edLen').value; let max = total, r = null, chunks = [], t0 = 0, over = false;
+      const begin = () => {
+        y.rate = outside ? 1 : y.player.getPlaybackRate() || 1; max = total / y.rate;      // 배속을 지원하지 않는 영상은 1배속으로 듣는다
+        // 새로 담기 시작. 앞서 담던 것은 버린다
         if (r) { r.onstop = null; r.stop(); }
         const mine2 = [], m = new MediaRecorder(new MediaStream(tracks)); chunks = mine2; r = m; t0 = performance.now();
         m.ondataavailable = e => { if (e.data.size) mine2.push(e.data); };
@@ -686,7 +691,7 @@
         m.start();
       };
       const finish = err => {
-        if (over) return; over = true; clearInterval(tick); clearTimeout(wait); y.onState = null;
+        if (over) return; over = true; clearInterval(tick); clearTimeout(wait); y.onState = y.onRate = null;
         if (!outside) try { y.player.pauseVideo(); } catch (e) { /* 이미 닫힘 */ }
         if (err || !r) { if (r) { r.onstop = null; if (r.state !== 'inactive') r.stop(); } no(err || new Error('영상이 재생되지 않았습니다.')); }
         else if (r.state !== 'inactive') r.stop();
@@ -694,14 +699,15 @@
       const tick = setInterval(() => {
         if (!r) return;
         const s = (performance.now() - t0) / 1000; q('edProg').value = s / max;
-        say(`영상 소리를 듣는 중… ${Math.floor(s)}초 / 최대 ${max}초`); if (s >= max) finish();
+        say(`영상 소리를 ${y.rate}배속으로 듣는 중… 길어도 ${Math.max(0, Math.ceil(max - s))}초 남았습니다.`); if (s >= max) finish();
       }, 250);
       const wait = setTimeout(() => { if (!r) finish(new Error('영상이 재생되지 않았습니다. 영상을 한 번 눌러 재생되는지 확인하고 다시 해 주세요.')); }, 20000);
       tracks[0].addEventListener('ended', () => r ? finish() : finish(new Error('화면 공유가 끝났습니다.')));
       q('edLive').hidden = false; q('edCut').onclick = () => finish(); q('edRe').onclick = () => { if (r) begin(); };
       if (outside) { begin(); return; }
+      y.onRate = () => { if (r) begin(); };             // 담는 도중에 속도가 바뀌면 빠르기가 섞이므로 처음부터 다시 담는다
       y.onState = s => { if (s === 'error') finish(new Error(whyBlocked(y))); else if (s === 1 && !r) begin(); else if (s === 0 && r) finish(); };
-      y.ready.then(() => { if (over) return; if (y.blocked) return finish(new Error(whyBlocked(y))); y.player.unMute(); y.player.setVolume(100); y.player.seekTo(v.from, true); y.player.playVideo(); });
+      y.ready.then(() => { if (over) return; if (y.blocked) return finish(new Error(whyBlocked(y))); y.player.unMute(); y.player.setVolume(100); y.player.setPlaybackRate(+q('edSpeed').value); y.player.seekTo(v.from, true); y.player.playVideo(); });
     });
   }
 
