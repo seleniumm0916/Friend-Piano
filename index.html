@@ -455,7 +455,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </details>
 </main>
 
-<script src="songs.js?v=20261224"></script>
+<script src="songs.js?v=20261224c"></script>
 <script>
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
@@ -1956,13 +1956,13 @@ function jamRecv(m) {
     m.players.forEach(pl => peers.set(pl.id, newPeer(String(pl.name))));
     showRoom(m);
     renderPeers();
-  } else if (m.t === 'peer-join') { peers.set(m.id, newPeer(String(m.name))); jamInfo(`${m.name}님이 들어왔습니다.`); renderPeers(); }
+  } else if (m.t === 'peer-join') { peers.set(m.id, newPeer(String(m.name))); jamInfo(`${m.name}님이 들어왔습니다.`); renderPeers(); if (SONGS[curSong] && SONGS[curSong].shared && Math.min(jamMe, ...[...peers.keys()].filter(k => k !== m.id)) === jamMe) sendSong(curSong); }   // 늦게 온 사람에게 곡을 보내 준다(한 명만)
   else if (m.t === 'leave') { const p = peers.get(m.id); if (p) jamInfo(`${p.name}님이 나갔습니다.`); removePeer(m.id); }
   else if (m.t === 'error') {          // 거절되면 연결이 닫히길 기다리지 않고 바로 정리 → 곧장 다시 시도 가능
     const sock = ws; ws = null; if (sock) sock.close();
     jamDisconnected(String(m.msg));
   }
-  else if (m.t === 'smp') recvSample(m);
+  else if (m.t === 'smp') { if (m.s === SONG_SLOT[0] && m.r === SONG_SLOT[1]) recvSong(m); else recvSample(m); }
   else if (m.t === 'note') {
     const p = peers.get(m.id);
     if (!p || !Number.isInteger(m.m) || m.m < 0 || m.m > 127) return;
@@ -2552,7 +2552,65 @@ function renderParts() {
   sel.value = myPart();
 }
 $('partSel').onchange = () => jamSend({ t: 'part', part: +$('partSel').value });
-$('songSel').onchange = () => { if (hostId === jamMe) jamSend({ t: 'pick', id: $('songSel').value }); };
+// ── 내가 만든 곡을 합주곡으로: 곡 데이터를 방 사람들에게 보낸 뒤 고른다 ──
+const SONG_SLOT = [32, 127];                 // 서버의 소리 조각 통로를 같이 쓴다. 이 번호면 소리가 아니라 곡 데이터
+const songData = {};                          // 공유 번호 → 보낼 글자
+function songKey(text) {                      // 내용이 같으면 같은 번호. 서버가 영문 소문자 12자까지만 받는다
+  let a = 0x811c9dc5, b = 5381; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619) >>> 0; b = (Math.imul(b, 33) + c) >>> 0; }
+  let k = 'x'; for (const v of [a, b]) for (let i = 0, x = v; i < 5; i++, x = Math.floor(x / 26)) k += String.fromCharCode(97 + x % 26); return k;
+}
+function packSong(id) {
+  const s = SONGS[id]; if (!s) return '';
+  const parts = s.parts.map(p => { let t = 0; return { i: p.inst, n: p.name || ROLE[p.role] || '파트', s: p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]) }; });
+  return JSON.stringify({ n: s.name, b: s.bpm, p: parts.map(p => ({ ...p, s: p.s.map(n => n.map(v => Math.round(v * 1000) / 1000)) })) });
+}
+function openSong(text, by) {                 // 받은 내용은 그대로 믿지 않고 하나씩 검사한다
+  const o = JSON.parse(text), tidy = (v, n) => String(v || '').replace(/[<>&"]/g, '').trim().slice(0, n), num = (v, a, b) => typeof v === 'number' && v >= a && v <= b;
+  if (!num(o.b, 40, 220) || !Array.isArray(o.p) || !o.p.length || o.p.length > 8) throw new Error();
+  const parts = o.p.map(p => {
+    if (!Object.hasOwn(INST, p.i) || !Array.isArray(p.s) || !p.s.length || p.s.length > 6000) throw new Error();
+    return { inst: p.i, name: tidy(p.n, 12) || '파트', notes: p.s.map(n => { if (!Array.isArray(n) || !Number.isInteger(n[0]) || !num(n[0], FIRST_MIDI, LAST_MIDI) || !num(n[1], 0, 3000) || !num(n[2], 0.01, 400)) throw new Error(); return [n[0], n[1], n[2]]; }) };
+  });
+  const key = songKey(text), name = tidy(o.n, 24) || '이름 없는 곡';
+  songData[key] = text;
+  if (!SONGS[key]) { addCustomSong({ id: key, name, bpm: o.b, parts }); SONGS[key].shared = true; const opt = new Option(`★ ${name}${by ? ` (${by})` : ''}`, key); opt.dataset.shared = 1; $('songSel').add(opt); }
+  return key;
+}
+async function sendSong(key) {
+  const bytes = new TextEncoder().encode(songData[key]); let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  const d = btoa(bin), n = Math.ceil(d.length / 12000);
+  if (n > 32) return false;
+  for (let i = 0; i < n && jamMe; i++) { jamSend({ t: 'smp', s: SONG_SLOT[0], r: SONG_SLOT[1], i, n, d: d.slice(i * 12000, (i + 1) * 12000) }); await new Promise(r => setTimeout(r, 70)); }
+  return true;
+}
+function recvSong(m) {
+  const p = peers.get(m.id); if (!p) return;
+  if (m.i === 0) p.song = []; if (!p.song) return;
+  p.song[m.i] = m.d; if (m.i !== m.n - 1) return;
+  try {
+    const key = openSong(new TextDecoder().decode(Uint8Array.from(atob(p.song.join('')), c => c.charCodeAt(0))), p.name);
+    if (key === curSong && lastSong) songMsg(lastSong);     // 곡이 먼저 정해지고 내용이 늦게 온 경우
+  } catch (e) { jamInfo('친구가 보낸 곡을 읽지 못했습니다.', true); }
+  p.song = null;
+}
+let lastSong = null, choosing = false;
+async function chooseSong(id) {                // 방장이면 고르고, 아니면 추천한다
+  if (SONGS[id] && SONGS[id].mine) {
+    if (choosing) return; choosing = true;
+    try {
+      const text = packSong(id); jamInfo('내 곡을 방에 보내는 중…'); id = openSong(text, '');
+      if (!await sendSong(id)) { jamInfo('곡이 너무 길어 합주곡으로 쓸 수 없습니다. 파트나 길이를 줄여 주세요.', true); return; }
+      jamInfo(hostId === jamMe ? '내 곡을 합주곡으로 골랐습니다.' : '내 곡을 추천했습니다.');
+    } catch (e) { jamInfo('이 곡은 합주곡으로 쓸 수 없습니다. 편집 화면에서 다시 저장해 보세요.', true); return; } finally { choosing = false; }
+  }
+  jamSend({ t: hostId === jamMe ? 'pick' : 'suggest', id });
+}
+function fillMine() {                          // 합주곡 목록에 내가 만든 곡 묶음
+  const sel = $('songSel'), keep = sel.value; let g = sel.querySelector('optgroup'); if (g) g.remove();
+  const list = Object.entries(SONGS).filter(([, v]) => v.mine); if (!list.length) return;
+  g = document.createElement('optgroup'); g.label = '내가 만든 곡'; for (const [id, v] of list) g.appendChild(new Option('★ ' + v.name, id)); sel.options[0].after(g); sel.value = keep; if (sel.selectedIndex < 0) sel.value = curSong;
+}
+$('songSel').onchange = () => { if (hostId === jamMe) chooseSong($('songSel').value); };
 const keyName = midi => midiToLabel[midi] || (midiToLabel[midi - 24] ? '␣' + midiToLabel[midi - 24] : '');   // ␣ = Space와 함께
 const songNow = () => run.pos + (run.paused ? 0 : (performance.now() / 1000 - run.anchor) * run.rate);
 const lanesOf = seq => [...new Set([...seq].sort((x, y) => x.midi - y.midi).map(n => keyName(n.midi)))];
@@ -2681,11 +2739,13 @@ function finishRun() { restoreVolume();
 }
 $('keySel').onchange = () => { $('keySel').blur(); jamSend({ t: 'key', v: +$('keySel').value }); };
 $('speedSel').onchange = () => jamSend({ t: 'speed', v: +$('speedSel').value });
-$('pickBtn').onclick = () => jamSend({ t: hostId === jamMe ? 'pick' : 'suggest', id: $('songSel').value });
+$('pickBtn').onclick = () => { if ($('songSel').value) chooseSong($('songSel').value); };
 $('readyBtn').onclick = () => { $('readyBtn').blur(); getCtx(); amReady = !amReady; jamSend({ t: 'ready', on: amReady, part: myPart() }); };
-function songUI() { $('partSel').hidden = $('readyBtn').hidden = !curSong; $('keySel').disabled = hostId !== jamMe; $('speedSel').disabled = hostId !== jamMe; $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !curSong || (myPart() < 0 && freePart()); }
+function songUI() { $('partSel').hidden = $('readyBtn').hidden = !curSong; $('keySel').disabled = hostId !== jamMe; $('speedSel').disabled = hostId !== jamMe; $('pickBtn').textContent = '이 곡 추천'; $('pickBtn').hidden = hostId === jamMe;   /* 방장은 목록에서 고르면 바로 선택 */ $('readyBtn').textContent = amReady ? '준비 취소' : '준비'; $('readyBtn').disabled = !SONGS[curSong] || (myPart() < 0 && freePart()); }
 function songMsg(m) {
   if (m.t === 'song') {
+    lastSong = m;
+    if (m.id && !SONGS[m.id]) for (const [id, v] of Object.entries(SONGS)) if (v.mine) { const t = packSong(id); if (songKey(t) === m.id) { openSong(t, ''); break; } }   // 새로고침한 뒤에도 내 곡이면 바로 찾는다
     if (m.id !== curSong) { amReady = false; stopGuide(); $('songSel').value = m.id; }
     curSong = m.id; taken = m.taken || []; $('speedSel').value = m.speed || 100; $('keySel').value = m.key || 0; if (!m.ready) amReady = false;
     if (run && run.room && m.id === run.id) {
@@ -2693,14 +2753,16 @@ function songMsg(m) {
       $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0;
     }
     renderParts();
-    $('songInfo').textContent = m.id ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '자유 연주 중';
+    $('songInfo').textContent = !m.id ? '자유 연주 중' : SONGS[m.id] ? `선택된 곡: ${SONGS[m.id].name} (준비 ${m.ready}/${m.total})` : '친구가 만든 곡을 받는 중…';
+    if (SONGS[m.id]) $('songSel').value = m.id;
     songUI();
   } else if (m.t === 'ctl') {
     if (run && run.room) { if (m.v === 'stop') stopGuide(); else retime(run.rate, m.v === 'pause'); }
   } else if (m.t === 'suggest') {
+    if (!SONGS[m.id]) return true;
     jamInfo(`${m.name}님이 "${SONGS[m.id].name}"을 추천했습니다.`);
     if (hostId === jamMe) { const b = document.createElement('button'); b.textContent = `${m.name} 추천: ${SONGS[m.id].name}`; b.onclick = () => { jamSend({ t: 'pick', id: m.id }); $('suggests').textContent = ''; }; $('suggests').appendChild(b); while ($('suggests').children.length > 3) $('suggests').firstChild.remove(); }
-  } else if (m.t === 'play') { if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; autoVolume(); $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
+  } else if (m.t === 'play') { if (!SONGS[m.id]) jamInfo('곡을 아직 받지 못해 이번에는 관람합니다.', true); else if (m.part >= 0) { playSong(m.id, m.part, (m.speed || 100) / 100, m.key || 0); run.room = true; autoVolume(); $('soloSpeed').value = m.speed || 100; $('soloKey').value = m.key || 0; } else jamInfo('남은 파트가 없어 이번 곡은 관람합니다.'); }
   else return false;
   return true;
 }
@@ -2889,7 +2951,7 @@ function fillParts(sel, id) { if (sel.id === 'partSel') return renderParts(); co
 function showSongs() {
   [...$('fCats').children].forEach(b => b.classList.toggle('on', b.textContent === cat));
   const q = $('fq').value.trim(), n = +$('fn').value, inst = $('fi').value, sort = $('fs').value;
-  const list = Object.entries(SONGS).filter(([, v]) => (soloMode || !v.mine) && (cat === '전체' || v.cat === cat) && v.name.includes(q) && (!n || v.parts.length === n) && (!inst || v.parts.some(p => p.inst === inst)))
+  const list = Object.entries(SONGS).filter(([, v]) => !v.shared && (cat === '전체' || v.cat === cat) && v.name.includes(q) && (!n || v.parts.length === n) && (!inst || v.parts.some(p => p.inst === inst)))
     .sort(([, a], [, b]) => sort === 'name' ? a.name.localeCompare(b.name, 'ko') : a[sort] - b[sort]);
   $('fList').textContent = list.length ? '' : '조건에 맞는 곡이 없습니다.';
   for (const [id, v] of list) {
@@ -2900,14 +2962,14 @@ function showSongs() {
       find.close();
       if (soloMode) { $('soloSong').value = id; fillParts($('soloPart'), id); return; }
       $('songSel').value = id; fillParts($('partSel'), id);
-      if (hostId === jamMe) jamSend({ t: 'pick', id }); else jamSend({ t: 'suggest', id });
+      chooseSong(id);
     };
     $('fList').appendChild(b);
   }
 }
 ['fq', 'fn', 'fi', 'fs'].forEach(id => { $(id).oninput = showSongs; });
 $('fClose').onclick = () => find.close();
-function openFind(solo) { soloMode = solo; if (!solo && cat === '내 음악') cat = '전체'; $('fCats').lastChild.hidden = !solo;   // 내 음악은 이 브라우저에만 있어서 혼자 연주할 때만 보인다
+function openFind(solo) { soloMode = solo;
   showSongs(); find.showModal(); }
 $('findBtn').onclick = () => openFind(false);
 $('soloFind').onclick = () => openFind(true);
@@ -2955,9 +3017,9 @@ function drawStaff(now) {
   }
 }
 </script>
-<script src="voice.js?v=20261224"></script>
-<script src="editor.js?v=20261224"></script>
-<script src="mykit.js?v=20261224"></script>
+<script src="voice.js?v=20261224c"></script>
+<script src="editor.js?v=20261224c"></script>
+<script src="mykit.js?v=20261224c"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {
