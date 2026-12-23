@@ -107,10 +107,13 @@
     const w = 2205, e = []; for (let i = 0; i + w <= x.length; i += w) { let t = 0; for (let j = 0; j < w; j++) t += x[i + j] ** 2; e.push(t / w); }
     const top = Math.max(0, ...e), on = e.filter(v => v > top * 0.01); return on.length ? Math.sqrt(on.reduce((a, b) => a + b, 0) / on.length) : 0;
   }
+  async function waitSounds(tracks) {                  // 실제 악기 음원을 받을 때까지 잠깐 기다린다
+    tracks.forEach(t => sfLoad(t.inst));
+    for (let i = 0; i < 30 && tracks.some(t => SF[t.inst] && !(sfBank[t.inst] && sfBank[t.inst].size > 14)); i++) await new Promise(r => setTimeout(r, 200));
+  }
   // 이 사이트의 악기로 연주했을 때 크기를 재서, 원곡과 같은 균형이 되는 볼륨을 파트마다 정한다 (멜로디 = 100%)
   async function autoVolumes(tracks, bpm, level) {
-    tracks.forEach(t => sfLoad(t.inst));
-    for (let i = 0; i < 30 && tracks.some(t => SF[t.inst] && !(sfBank[t.inst] && sfBank[t.inst].size > 8)); i++) await new Promise(r => setTimeout(r, 200));   // 실제 악기 음원을 받을 때까지 잠깐 기다린다
+    await waitSounds(tracks);
     const gain = [];
     for (const t of tracks) {
       const from = Math.min(...t.notes.map(n => n[1])), sec = 60 / bpm, len = Math.min(30, (Math.max(...t.notes.map(n => n[1] + n[2])) - from) * sec + 0.5);
@@ -329,6 +332,10 @@
   #edTabs button { border:0; border-bottom:4px solid var(--c); border-radius:6px 6px 0 0; padding:7px 14px; }
   #edTabs button[aria-selected=true] { background:var(--c); color:#fff; font-weight:700; }
   #edTabs button.off { opacity:.5; text-decoration:line-through; }
+  #edExp { width:min(420px, calc(100vw - 32px)); border:0; border-radius:12px; background:var(--panel); color:var(--ink); padding:16px; }
+  #edExp::backdrop { background:rgb(27 42 58 / .5); }
+  #edExp h3 { margin:0 0 8px; } #edExp p { margin:8px 0; color:var(--sub); font-size:.86rem; }
+  #edExp [data-ex] { display:block; width:100%; text-align:left; margin-bottom:6px; } #edExp small { display:block; color:var(--sub); }
   #edMix { display:flex; flex-wrap:wrap; gap:4px 14px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
   #edMix label { flex-direction:row; align-items:center; gap:6px; font-size:.84rem; color:var(--ink); }
   #edMix i { width:9px; height:9px; border-radius:50%; background:var(--c); }
@@ -357,7 +364,7 @@
     <label>곡 이름 <input type="text" id="edName" maxlength="24" style="width:180px"></label>
     <label>빠르기 <input type="number" id="edBpm" min="40" max="220" value="100" style="width:76px"></label>
     <button type="button" id="edNew" class="push">새 곡</button>
-    <button type="button" id="edSave" class="main">저장</button><button type="button" id="edGame">🎮 저장하고 연주</button><button type="button" id="edJam">🎵 저장하고 합주곡으로</button>
+    <button type="button" id="edSave" class="main">저장</button><button type="button" id="edGame">🎮 저장하고 연주</button><button type="button" id="edJam">🎵 저장하고 합주곡으로</button><button type="button" id="edOut2">⬇ 내보내기</button>
   </header>
   <div class="edBody">
     <aside class="edSide">
@@ -394,6 +401,7 @@
         <p>오른쪽 칸을 누르면 노트가 생깁니다. 옆으로 끌면 길어지고, 노트를 잡아 옮기거나 오른쪽 끝을 잡아 길이를 바꿉니다. 더블클릭이나 Delete로 지웁니다.</p>
       </div>
       <h3>내 곡</h3><ul class="edSongs" id="edSongs"></ul>
+      <label class="filebtn" style="margin-top:8px">곡 파일 불러오기<input type="file" id="edLoad" accept=".json,application/json"></label>
     </aside>
     <div class="edMain">
       <div class="edBar">
@@ -411,7 +419,13 @@
       <p id="edMsg" role="status"></p>
     </div>
   </div>
-  <footer class="edFoot"></footer>`;
+  <footer class="edFoot"></footer>
+  <dialog id="edExp"><h3>내보내기</h3>
+    <button type="button" data-ex="mp3"><b>MP3</b><small>어디서나 들을 수 있는 소리 파일</small></button>
+    <button type="button" data-ex="wav"><b>WAV</b><small>음질 손실이 없는 소리 파일. 용량이 큽니다</small></button>
+    <button type="button" data-ex="mid"><b>MIDI</b><small>다른 음악 프로그램에서 열 수 있는 음표 파일</small></button>
+    <button type="button" data-ex="json"><b>곡 파일</b><small>친구에게 주거나 다른 컴퓨터로 옮길 때. "곡 파일 불러오기"로 엽니다</small></button>
+    <p>소리를 끈 파트는 MP3·WAV에 들어가지 않습니다.</p><button type="button" id="edExpX">닫기</button></dialog>`;
   document.body.appendChild(ed);
   const q = id => ed.querySelector('#' + id), cv = q('edCv'), g = cv.getContext('2d'), roll = q('edRoll');
   const say = (t, err) => { q('edMsg').textContent = t; q('edMsg').className = err ? 'err' : ''; };
@@ -652,6 +666,7 @@
   function tab(auto) { q('edAuto').hidden = !auto; q('edMan').hidden = auto; q('edAutoTab').setAttribute('aria-selected', auto); q('edManTab').setAttribute('aria-selected', !auto); }
   q('edAutoTab').onclick = () => tab(true); q('edManTab').onclick = () => tab(false); tab(true);
 
+  let busy = false;
   // ───────────── 저장 (이 브라우저) ─────────────
   let mine = [];
   try { mine = JSON.parse(localStorage.getItem('mySongs')) || []; } catch (e) { /* 저장소 없음 */ }
@@ -706,10 +721,68 @@
     if (!jamMe) return say('저장했습니다. 방에 들어가면 합주곡 목록의 "내가 만든 곡"에서 고를 수 있습니다.');
     const id = S.id; close(); chooseSong(id);
   };
+  // ───────────── 내보내기 / 곡 파일 불러오기 ─────────────
+  const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { s.remove(); no(new Error(`${src.split('?')[0]}를 불러오지 못했습니다. index.html과 같은 폴더에 올렸는지 확인하세요.`)); }; document.head.appendChild(s); });
+  async function renderSong() {                        // 듣기와 같은 소리를 파일용으로 한 번에 만든다
+    const list = S.tracks.filter(t => !t.mute && t.vol > 0 && t.notes.length); if (!list.length) throw new Error('소리가 켜진 파트가 없습니다.');
+    await waitSounds(list);
+    const sec = 60 / S.bpm, first = Math.min(...list.flatMap(t => t.notes.map(n => n[1]))), end = Math.max(...list.flatMap(t => t.notes.map(n => n[1] + n[2])));
+    const off = new OfflineAudioContext(2, Math.ceil(((end - first) * sec + 2.2) * 44100), 44100), bus = off.createGain();
+    bus.gain.value = 0.5; bus.connect(makeReverb(off, limiter(off), parseFloat($('reverb').value)).input);
+    for (const t of list) { const k = off.createGain(); k.gain.value = t.vol; k.connect(bus); for (const n of t.notes) sound(t, n[0], 0.05 + (n[1] - first) * sec, n[2] * sec, k, off); }
+    const buf = await off.startRendering(); let peak = 0;
+    for (let c = 0; c < 2; c++) for (const v of buf.getChannelData(c)) peak = Math.max(peak, Math.abs(v));
+    const g = peak ? 0.95 / peak : 1; for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] *= g; }   // 작게 녹음되지 않게
+    return buf;
+  }
+  async function toMp3(buf) {
+    if (!window.Mp3Encoder) await loadScript('mp3.js?v=20261224e');
+    const enc = new Mp3Encoder(2, buf.sampleRate, 192), out = [], ch = [0, 1].map(c => Int16Array.from(buf.getChannelData(c), v => Math.max(-1, Math.min(1, v)) * 32767));
+    for (let i = 0, k = 0; i < ch[0].length; i += 1152, k++) {
+      const b = enc.encodeBuffer(ch[0].subarray(i, i + 1152), ch[1].subarray(i, i + 1152)); if (b.length) out.push(new Uint8Array(b));
+      if (k % 200 === 0) { q('edProg').value = i / ch[0].length; await new Promise(r => setTimeout(r)); }
+    }
+    const b = enc.flush(); if (b.length) out.push(new Uint8Array(b));
+    return new Blob(out, { type: 'audio/mpeg' });
+  }
+  function toMidi() {                                  // 파트마다 트랙 하나. 악기와 볼륨도 넣는다
+    const num = (v, n) => Array.from({ length: n }, (_, i) => (v >>> (8 * (n - 1 - i))) & 255), chunk = b => [0x4D, 0x54, 0x72, 0x6B, ...num(b.length, 4), ...b];
+    const us = Math.round(60000000 / S.bpm), list = S.tracks.filter(t => t.notes.length), files = [chunk([0, 255, 81, 3, ...num(us, 3), 0, 255, 47, 0])];
+    const back = { 48: 36, 49: 37, 50: 38, 51: 39, 52: 42, 53: 46, 54: 47, 55: 43, 56: 56, 57: 50, 58: 51, 59: 49 };
+    let next = 0;
+    for (const t of list) {
+      const drum = t.inst === 'drums', ch = drum ? 9 : next++, ev = [], name = [...new TextEncoder().encode(t.name)], gm = GM.find(x => x[1] === t.inst);
+      if (!drum && next === 9) next++;
+      for (const n of t.notes) { const m = drum ? back[48 + n[0] % 12] : n[0], a = Math.round(n[1] * 480), z = Math.max(a + 1, Math.round((n[1] + n[2]) * 480)); ev.push([a, 1, [0x90 | ch, m, 100]], [z, 0, [0x80 | ch, m, 0]]); }
+      ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]);     // 같은 때면 끄기가 먼저
+      const b = [0, 255, 3, ...vlq(name.length), ...name, ...(drum ? [] : [0, 0xC0 | ch, gm ? gm[0] : 0]), 0, 0xB0 | ch, 7, Math.min(127, Math.round(t.vol * 100))]; let last = 0;
+      for (const [at, , d] of ev) { b.push(...vlq(at - last), ...d); last = at; }
+      b.push(0, 255, 47, 0); files.push(chunk(b));
+    }
+    return new Blob([new Uint8Array([0x4D, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, ...num(files.length, 2), 1, 0xE0]), ...files.map(f => new Uint8Array(f))], { type: 'audio/midi' });
+  }
+  const toFile = () => new Blob([JSON.stringify({ app: 'friend-piano', n: S.name || '이름 없는 곡', b: S.bpm, p: S.tracks.filter(t => t.notes.length).map(t => ({ i: t.inst, n: t.name, v: t.vol, s: t.notes })) })], { type: 'application/json' });
+  q('edOut2').onclick = () => { if (busy) return say('지금 하는 작업이 끝난 뒤에 내보낼 수 있습니다.', true); if (!endOf()) return say('노트를 먼저 넣어 주세요.', true); stop(); q('edExp').showModal(); };
+  q('edExpX').onclick = () => q('edExp').close();
+  q('edExp').addEventListener('keydown', e => e.stopPropagation());
+  ed.querySelectorAll('[data-ex]').forEach(b => { b.onclick = async () => {
+    const kind = b.dataset.ex, file = (S.name || '내 음악').replace(/[\\/:*?"<>|]/g, '').trim() + '.' + kind;
+    q('edExp').close(); setBusy(true);
+    try {
+      say(`${kind.toUpperCase()} 파일을 만드는 중…`);
+      download(kind === 'json' ? toFile() : kind === 'mid' ? toMidi() : kind === 'wav' ? encodeWav(await renderSong()) : await toMp3(await renderSong()), file);
+      say(`"${file}"을 내보냈습니다. 브라우저의 다운로드 폴더를 확인하세요.`);
+    } catch (e) { say('내보내지 못했습니다: ' + (e.message || e), true); }
+    setBusy(false);
+  }; });
+  q('edLoad').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f || busy || !okToReplace()) return;
+    try { const r = readSong(await f.text()); load({ name: r.name, bpm: r.bpm, tracks: r.parts }, true); if (save()) say(`"${S.name}"을 내 곡에 추가했습니다.`); }
+    catch (x) { say('이 사이트에서 내보낸 곡 파일이 아니거나 파일이 손상됐습니다.', true); }
+  };
   q('edNew').onclick = () => { if (okToReplace()) { load(blank()); say('새 곡을 시작합니다.'); } };
 
   // ───────────── AI 분석 ─────────────
-  let busy = false;
   function setBusy(on) { busy = on; ['edGo', 'edAudio', 'edMidi', 'edNew'].forEach(id => { q(id).disabled = on; }); q('edProg').hidden = !on; q('edProg').value = 0; if (!on) q('edLive').hidden = true; }
   let aiLoad = null;
   const loadAI = () => aiLoad = aiLoad || new Promise((ok, no) => {

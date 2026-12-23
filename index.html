@@ -455,7 +455,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
   </details>
 </main>
 
-<script src="songs.js?v=20261224d"></script>
+<script src="songs.js?v=20261224e"></script>
 <script>
 // ===== 상수 / 전역 상태 =====
 const MAX_REC_SEC = 20;                 // 최대 녹음 길이(초)
@@ -2559,16 +2559,19 @@ function packSong(id) {
   const parts = s.parts.map(p => { let t = 0; return { i: p.inst, n: p.name || ROLE[p.role] || '파트', v: p.vol ?? 1, s: p.seq || p.notes.map(([m, l]) => { const n = [m, t, l]; t += l; return n; }).filter(n => n[0]) }; });
   return JSON.stringify({ n: s.name, b: s.bpm, p: parts.map(p => ({ ...p, s: p.s.map(n => n.map(v => Math.round(v * 1000) / 1000)) })) });
 }
-function openSong(text, by) {                 // 받은 내용은 그대로 믿지 않고 하나씩 검사한다
+function readSong(text) {                      // 받은 내용은 그대로 믿지 않고 하나씩 검사한다
   const o = JSON.parse(text), tidy = (v, n) => String(v || '').replace(/[<>&"]/g, '').trim().slice(0, n), num = (v, a, b) => typeof v === 'number' && v >= a && v <= b;
   if (!num(o.b, 40, 220) || !Array.isArray(o.p) || !o.p.length || o.p.length > 8) throw new Error();
   const parts = o.p.map(p => {
     if (!Object.hasOwn(INST, p.i) || !Array.isArray(p.s) || !p.s.length || p.s.length > 6000) throw new Error();
     return { inst: p.i, name: tidy(p.n, 12) || '파트', vol: num(p.v, 0, 2) ? p.v : 1, notes: p.s.map(n => { if (!Array.isArray(n) || !Number.isInteger(n[0]) || !num(n[0], FIRST_MIDI, LAST_MIDI) || !num(n[1], 0, 3000) || !num(n[2], 0.01, 400)) throw new Error(); return [n[0], n[1], n[2]]; }) };
   });
-  const key = songKey(text), name = tidy(o.n, 24) || '이름 없는 곡';
+  return { name: tidy(o.n, 24) || '이름 없는 곡', bpm: o.b, parts };
+}
+function openSong(text, by) {
+  const { name, bpm, parts } = readSong(text), key = songKey(text);
   songData[key] = text;
-  if (!SONGS[key]) { addCustomSong({ id: key, name, bpm: o.b, parts }); SONGS[key].shared = true; const opt = new Option(`★ ${name}${by ? ` (${by})` : ''}`, key); opt.dataset.shared = 1; $('songSel').add(opt); }
+  if (!SONGS[key]) { addCustomSong({ id: key, name, bpm, parts }); SONGS[key].shared = true; const opt = new Option(`★ ${name}${by ? ` (${by})` : ''}`, key); opt.dataset.shared = 1; $('songSel').add(opt); }
   return key;
 }
 async function sendSong(key) {
@@ -3012,9 +3015,9 @@ function drawStaff(now) {
   }
 }
 </script>
-<script src="voice.js?v=20261224d"></script>
-<script src="editor.js?v=20261224d"></script>
-<script src="mykit.js?v=20261224d"></script>
+<script src="voice.js?v=20261224e"></script>
+<script src="editor.js?v=20261224e"></script>
+<script src="mykit.js?v=20261224e"></script>
 <script>
 // ===== 몰입 모드: 피아노와 공개방만 전체 화면에 띄운다 (새 창이 아니라서 소리·접속이 유지됨) =====
 (() => {
