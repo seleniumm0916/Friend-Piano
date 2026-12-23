@@ -164,6 +164,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 #vkb .drum kbd { position: absolute; width: var(--d); aspect-ratio: 1; max-width: none; padding: 0; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 50%; background: #fff; border: 5px solid #b23a48; font-weight: 700; line-height: 1.1; cursor: pointer; }
 #vkb .drum kbd.cym { background: #e8c55a; border: 2px solid #a8862c; }
 #vkb .drum small { font-size: .6rem; font-weight: 400; }
+#vkb .drum, #vkb .violin { margin: 0 auto; }
 #vkb .violin { max-width: 560px; background: #8a4b23; border-radius: 12px; padding: 8px; }
 #vkb .violin div { display: flex; align-items: center; gap: 4px; background: linear-gradient(#ddd, #ddd) center / 100% 2px no-repeat; margin: 4px 0; }
 #vkb .violin b { width: 2em; color: #fff; }
@@ -171,7 +172,7 @@ body:has(#jamBox.in) #chatOpen { display: block; }
 #vkb kbd.soon, #vkb .kb kbd.soon, #vkb .drum kbd.soon, #vkb .violin kbd.soon { background: #ffe9a8; color: #222; }
 #vkb kbd.now, #vkb .kb kbd.now, #vkb .drum kbd.now, #vkb .violin kbd.now { background: var(--wave); color: #fff; }
 #vkb kbd.hit { filter: brightness(1.6); box-shadow: 0 0 10px 3px var(--wave); }
-#fall { display: block; width: 100%; max-width: 760px; height: auto !important; aspect-ratio: 900 / 460; border-radius: 10px; margin: 6px auto; }
+#fall { display: block; width: 100%; height: clamp(200px, 36vh, 420px); margin: 6px 0 0; background: #141c2b; border-radius: 10px 10px 0 0; }
 #fall[hidden] { display: none; }
 #fallResult { font-weight: 700; }
 #soloBar { margin-bottom: 8px; }
@@ -2511,8 +2512,8 @@ function playSong(id, partNo = +$('partSel').value, rate = 1, key = 0) {
   window.Voice?.attach(run, id, partNo);
   guiding = true; drawVisual();
   $('fall').hidden = !$('fallOn').checked; $('fallResult').textContent = ''; $('guideText').textContent = `${run.title} (${Math.round(rate * 100)}%, ${keyText(key)})`; showRun();
-  $('fall').scrollIntoView({ block: 'nearest' });
   frame();
+  $('pianoWrap').scrollIntoView({ block: 'end' });   // 악보까지 그려진 뒤 건반이 보이게 스크롤
 }
 function judge(text, color) { run.msg = text; run.color = color; run.msgAt = performance.now(); }
 function hitNote(midi) {                   // 누른 순간과 가장 가까운 같은 글자의 음을 판정
@@ -2531,25 +2532,20 @@ const SOL12 = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#'
 const HUE = ['#ff8a80', '#ff8a80', '#ffb74d', '#ffb74d', '#fff176', '#aed581', '#aed581', '#4dd0e1', '#4dd0e1', '#82b1ff', '#82b1ff', '#d1a3ff'];
 function frame() {
   if (!run) return;
-  const cv = $('fall'), onKeys = !!cv.closest('#focusView');   // 몰입 모드는 실제 건반 위치에 맞춰 떨어뜨린다
-  const cw = onKeys ? cv.clientWidth || 900 : 900, chh = onKeys ? cv.clientHeight || 460 : 460;
+  const cv = $('fall');   // 낙하 노트는 실제 건반 위치에 맞춰 떨어뜨린다
+  const cw = cv.clientWidth || 900, chh = cv.clientHeight || 360;
   if (cv.width !== cw || cv.height !== chh) { cv.width = cw; cv.height = chh; }
-  const g = cv.getContext('2d'), W = cv.width, H = cv.height, line = H - (onKeys ? 6 : 70), now = songNow();
-  const w = Math.min(120, W / run.lanes.length), left = (W - w * run.lanes.length) / 2;
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height, line = H - 6, now = songNow();
   const box = cv.getBoundingClientRect();
   const laneOf = midi => {
-    const key = onKeys && $('piano').querySelector(`[data-midi="${midi}"]`);
-    if (!key) return { x: left + run.lanes.indexOf(keyName(midi)) * w, w };
+    const key = $('piano').querySelector(`[data-midi="${midi}"]`);
+    if (!key) return { x: -999, w: 0 };
     const r = key.getBoundingClientRect();
     return { x: r.left - box.left, w: r.width };
   };
   g.fillStyle = '#141c2b'; g.fillRect(0, 0, W, H);
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  if (!onKeys) run.lanes.forEach((ch, i) => {
-    g.fillStyle = i % 2 ? '#1d2739' : '#212d42'; g.fillRect(left + i * w, 0, w - 2, H);
-    g.fillStyle = '#fff'; g.font = 'bold 30px sans-serif'; g.fillText(ch, left + i * w + w / 2, H - 30);
-  });
-  g.fillStyle = '#5ff2d0'; g.fillRect(onKeys ? 0 : left, line - 4, onKeys ? W : w * run.lanes.length, 8);
+  g.fillStyle = '#5ff2d0'; g.fillRect(0, line - 4, W, 8);
   let soon = null;
   for (const n of run.seq) {
     if (!n.done && now - n.at > 0.2 * run.rate) { n.done = true; n.missed = true; run.miss++; run.combo = 0; judge('MISS', '#ff6b7a'); }
@@ -2568,6 +2564,11 @@ function frame() {
     g.fillStyle = '#141c2b'; g.font = 'bold 24px sans-serif'; g.fillText(keyName(n.midi), x + w / 2 - 1, y - 13);
     if (h >= 50) g.fillText(SOL12[n.midi % 12], x + w / 2 - 1, y - 39);
     g.globalAlpha = 1;
+  }
+  const wrap = $('pianoWrap');
+  if (soon && wrap.scrollWidth > wrap.clientWidth) {
+    const { x, w } = laneOf(soon.midi);
+    if (x < 0 || x + w > W) wrap.scrollLeft += x - W / 2;
   }
   $('vkb').querySelectorAll('[data-k]').forEach(k => k.classList.toggle('now', !!soon && soon.at - now < 0.6 && keyName(soon.midi) === k.dataset.k));
   g.fillStyle = '#fff'; g.font = 'bold 26px sans-serif'; g.textAlign = 'left'; g.fillText(`${run.score}점  ${run.combo} 콤보`, 14, 26);
@@ -2623,8 +2624,8 @@ function cap(label, letter, cls) {             // letter가 있으면 누를 수
 }
 function drawVisual() {
   const box = $('vkb');
-  let inst = seqMode ? '' : $('soundSel').value;
-  if (guiding && $('viewSel') && $('viewSel').value === 'kb') inst = '';   // 연주 중 '키보드 보기'면 실제 자판 모양
+  const show = !$('instOn') || $('instOn').checked;
+  const inst = seqMode || !show ? '' : $('soundSel').value;   // 그림이 있는 악기는 드럼·바이올린
   $('guide').hidden = !(guiding || ($('fallResult') && $('fallResult').textContent) || inst === 'drums' || inst === 'violin');
   if (!guiding) $('guideText').textContent = inst === 'drums' ? '드럼: 그림의 글자를 누르세요' : '바이올린: 줄 위의 글자를 누르세요';
   box.textContent = '';
@@ -2645,17 +2646,6 @@ function drawVisual() {
       const line = document.createElement('div'), b = document.createElement('b');
       b.textContent = name; line.appendChild(b);
       for (let i = 0; i < 7; i++) { const ch = midiToLabel[open + i]; line.appendChild(cap(ch || '·', ch)); }
-      root.appendChild(line);
-    }
-  } else {                                     // 실제 자판 배열. 'a:2'는 너비 2칸
-    root.className = 'kb';
-    for (const row of ['` 1 2 3 4 5 6 7 8 9 0 - = ←:2', 'Tab:1.5 Q W E R T Y U I O P [ ] \\:1.5', 'Caps:1.8 A S D F G H J K L ; \' Enter:2.2', 'Shift:2.3 Z X C V B N M , . / Shift:2.7', 'Ctrl:1.5 Alt:1.5 Space:7 Alt:1.5 Ctrl:1.5']) {
-      const line = document.createElement('div');
-      for (const item of row.split(' ')) {
-        const [label, w] = item.split(':'), k = cap(label, label.length === 1 ? label : '');
-        if (w) k.style.flex = w;
-        line.appendChild(k);
-      }
       root.appendChild(line);
     }
   }
@@ -2708,10 +2698,11 @@ if (pianoSec) colPlay.prepend(pianoSec);                 // 건반과 가이드�
 // ===== 자판 위의 타이밍 원: 바깥 원이 키 크기로 줄어드는 순간에 누른다 =====
 const viewBar = document.createElement('div');
 viewBar.className = 'row';
-viewBar.innerHTML = '<label>보기 <select id="viewSel"><option value="kb">키보드</option><option value="inst">악기 그림</option></select></label><label><input type="checkbox" id="fallOn" checked> 낙하 노트도 보기</label><b id="judgeText" role="status"></b>';
+viewBar.innerHTML = '<label><input type="checkbox" id="instOn" checked> 악기 그림 보기</label><label><input type="checkbox" id="fallOn" checked> 낙하 노트도 보기</label><b id="judgeText" role="status"></b>';
 $('fall').before(viewBar);
-$('viewSel').value = store.get('view') || 'kb';
-$('viewSel').onchange = () => { store.set('view', $('viewSel').value); $('viewSel').blur(); drawVisual(); };
+$('instOn').checked = store.get('instOn') !== '0';
+$('instOn').onchange = () => { store.set('instOn', $('instOn').checked ? '1' : '0'); $('instOn').blur(); drawVisual(); };
+drawVisual();
 $('fallOn').onchange = () => { $('fallOn').blur(); if (run) $('fall').hidden = !$('fallOn').checked; };
 function drawRings(now) {
   const AHEAD = 1.2;                                     // 1.2초 전부터 원이 보인다
@@ -2722,7 +2713,7 @@ function drawRings(now) {
     if (!key) continue;
     if (!n.ring || n.ring.parentNode !== key) { n.ring = document.createElement('i'); n.ring.className = 'ring'; key.appendChild(n.ring); }
     const p = Math.max(0, left / AHEAD);
-    n.ring.style.transform = `translate(-50%, -50%) scale(${1 + p * 2})`;
+    n.ring.style.transform = `translate(-50%, -50%) scale(${1 + p * 0.8})`;   // 원이 그림 밖으로 크게 넘치지 않게
     n.ring.style.opacity = 1 - p * 0.6;
     n.ring.style.borderColor = Math.abs(left) <= 0.08 ? '#2fe0bd' : '#ff8a1f';
   }
@@ -2871,6 +2862,10 @@ function drawStaff(now) {
   nick.placeholder = '닉네임'; nick.maxLength = 12; nick.setAttribute('aria-label', '닉네임');
   room.append(title, nick, list); view.append(exitBtn, tools, room); view.hidden = true; document.body.appendChild(view);
   $('pianoWrap').before(openBtn);
+  $('pianoWrap').before($('soloBar'), openBtn, $('guide'), $('setBarPlay'), $('scrollBtns'), $('fall'), $('pianoWrap'));
+  $('pianoWrap').after($('vkb'));
+  const voiceBox = $('vList') && $('vList').closest('details');
+  if (voiceBox) $('vkb').after(voiceBox);     // 가사 창이 낙하 노트와 안내 사이를 벌리지 않게
 
   let moved = [], timer = null;
   function move(el, to, before) {          // 옮기기 전 자리를 표시해 두고, 나갈 때 되돌린다
